@@ -21,6 +21,9 @@
         <env name="APP_ENV" value="testing"/>
         <!-- Tests are read-only unless a test opts in on a temp copy (see writableBook() in tests/Pest.php). -->
         <env name="GNUCASH_WRITABLE" value="false"/>
+        <!-- Login is off for the feature tests (they have no browser session); tests/Feature/AuthTest.php turns it on. -->
+        <env name="GNUCASH_AUTH" value="false"/>
+        <env name="GNUCASH_PASSWORD_HASH" value=""/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>

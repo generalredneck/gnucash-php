@@ -27,6 +27,9 @@
             <a href="{{ route('health') }}" @class(['on' => request()->routeIs('health')])>Health</a>
             <a href="{{ route('reports.income-statement') }}" @class(['on' => request()->routeIs('reports.*')])>Reports</a>
         </nav>
+        @if (config('gnucash.auth.enabled'))
+            <form method="post" action="{{ route('logout') }}" class="logout-form">@csrf<button type="submit" class="linklike small muted">Log out</button></form>
+        @endif
         <input class="acct-search" type="search" placeholder="Find account…" x-model="q" aria-label="Find account">
         <label class="small muted"><input type="checkbox" x-model="showHidden"> Show hidden accounts</label>
 

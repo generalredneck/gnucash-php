@@ -241,3 +241,14 @@ td.rcpt .icon { opacity: .55; } td.rcpt:hover .icon, td.rcpt .icon:focus { opaci
 .recon-page .recon-pane th:last-child, .recon-page .recon-pane td:last-child { width: 96px; }
 .recon-page tr.recon-on td { background: #eef7f0; }
 .recon-page .recon-foot { margin-top: 16px; }
+
+/* login */
+.auth-page { display: grid; place-items: center; min-height: 100vh; background: var(--bg, #f6f7f9); }
+.auth-card { width: min(380px, 92vw); background: var(--panel, #fff); border: 1px solid var(--line, #e2e5ea); border-radius: 10px; padding: 24px 26px; }
+.auth-card h1 { margin: 0 0 14px; font-size: 20px; }
+.auth-card label { display: block; margin: 8px 0 4px; font-size: 13px; }
+.auth-card input[type=password] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line, #cfd4db); border-radius: 6px; font-size: 15px; }
+.auth-card button.primary { margin-top: 14px; width: 100%; padding: 9px 12px; }
+.auth-cmd { background: #f1f3f6; border: 1px solid var(--line, #e2e5ea); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-size: 12.5px; }
+.logout-form { margin: 0 0 8px; }
+button.linklike { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }

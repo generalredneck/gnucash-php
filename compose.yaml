@@ -12,8 +12,10 @@ services:
     # Upload limits are raised for receipt photos (GNUCASH_RECEIPT_MAX_KB, default 15 MB, must stay below them).
     command: ["sh", "-c", "cd public && exec php -d display_errors=0 -d display_startup_errors=0 -d upload_max_filesize=20M -d post_max_size=22M -d memory_limit=256M -S 0.0.0.0:8000 -t . ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"]
     ports:
-      # Localhost only: the app can WRITE to the book and has no login. Do not expose it on a network.
-      - "127.0.0.1:${APP_PORT:-8000}:8000"
+      # Localhost only by default. The app can WRITE to the book. It has a login (php artisan gnucash:set-password), but the
+      # traffic is plain HTTP: to reach it from another machine put a TLS reverse proxy or a VPN/SSH tunnel in front of it,
+      # and only then set APP_BIND (e.g. APP_BIND=0.0.0.0). See "Login" in the README.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     volumes:
       - .:/var/www/html
       # The GnuCash SQLite book. Point GNUCASH_BOOK_HOST at a COPY while developing.

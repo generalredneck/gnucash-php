@@ -11,7 +11,13 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // Behind a TLS-terminating reverse proxy: list its address(es) (or * for any) so https, host and client IP are read correctly.
+        if ($proxies = env('TRUSTED_PROXIES')) {
+            $middleware->trustProxies(at: $proxies === '*' ? '*' : array_map('trim', explode(',', $proxies)));
+        }
+        // Everything in the web group (pages, posts, downloads, Livewire) is behind the login.
+        $middleware->web(append: [\App\Http\Middleware\RequireLogin::class]);
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // A POST bigger than PHP's post_max_size arrives with its body (and CSRF token) already dropped.

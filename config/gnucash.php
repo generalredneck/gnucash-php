@@ -38,4 +38,19 @@ return [
         'gnclock' => ['hostname', 'pid'],
         'versions' => ['table_name', 'table_version'],
     ],
+
+    /*
+    | Login. One password protects the whole app (there are no user accounts). Set it with
+    |   docker compose run --rm app php artisan gnucash:set-password
+    | which stores a bcrypt hash in .env as GNUCASH_PASSWORD_HASH. Fails closed: while login is on and no password is set,
+    | every page shows a "set a password" notice instead of the book. GNUCASH_AUTH=false turns login off (only sensible while
+    | the app is reachable from your own machine alone).
+    */
+    'auth' => [
+        'enabled' => (bool) env('GNUCASH_AUTH', true),
+        'password_hash' => env('GNUCASH_PASSWORD_HASH'),
+        // A login stops working after this long however active the session is; SESSION_LIFETIME (idle minutes) also applies.
+        'max_age_minutes' => (int) env('GNUCASH_AUTH_MAX_MINUTES', 720),
+        'attempts_per_minute' => 5,
+    ],
 ];

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AuthController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\ImportController;
 use App\Http\Controllers\OverviewController;
@@ -11,6 +12,10 @@ use App\Livewire\ImportWizard;
 use App\Livewire\Reconcile;
 use App\Livewire\Register;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/login', [AuthController::class, 'show'])->name('login');
+Route::post('/login', [AuthController::class, 'attempt'])->name('login.attempt');
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 Route::get('/', OverviewController::class)->name('overview');
 Route::get('/accounts/manage', AccountManager::class)->name('accounts.manage');

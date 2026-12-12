@@ -3,7 +3,7 @@
 A web ledger for GnuCash books stored in **SQLite** (File → Save As → sqlite3 in GnuCash).
 Laravel 12, PHP 8.4, run entirely in Docker. XML books are not supported: convert a *copy*.
 
-## Status: Phases 0-3 complete, plus the split editor, receipt attach, the account editor, CSV import and reconciliation
+## Status: Phases 0-3 complete, plus the split editor, receipt attach, the account editor, CSV import, reconciliation and login
 
 Phase 3 adds the report and health pages below (read-only). Phase 2 (editing) adds:
 
@@ -112,6 +112,32 @@ but the server re-checks everything and is the only writer: the ticked splits mu
 before the statement date, the difference must really be zero, and a token over the page's data refuses a page that went stale.
 Nothing is written to account `reconcile-info` slots, and a reconciled split can only be changed back in GnuCash. Stocks, funds and
 multi-currency accounts are refused.
+
+### Login
+
+One password protects the whole app (there are no user accounts), and it fails closed: while login is on and no password is set, every
+page shows a "set a password" notice instead of your book. Login is **on by default**.
+
+```
+docker compose run --rm app php artisan gnucash:set-password      # asks twice; at least 12 characters, at most 72 bytes
+```
+
+This stores a bcrypt hash in `.env` as `GNUCASH_PASSWORD_HASH` (single-quoted, because the hash is full of `$` signs; `--print` prints
+it instead, for a secrets manager). Changing the password logs out every session. `GNUCASH_AUTH=false` turns login off.
+
+- **Everything is behind it:** pages, form posts, receipt downloads and Livewire calls. A Livewire call from a page whose login has
+  expired gets the "page expired" prompt and ends up on the login page. The login page itself shows nothing from the book.
+- **Guessing:** 5 wrong passwords a minute per address, then it refuses even the right one until the minute is up. Pick a long
+  passphrase; that is what protects you, not the throttle.
+- **Sessions:** the session id is replaced on login and logout, the cookie is `HttpOnly` and `SameSite=Lax`, and a login lapses
+  after `SESSION_LIFETIME` idle minutes or `GNUCASH_AUTH_MAX_MINUTES` (default 12 hours) in total. After login it returns only to a
+  page on this site. Pages are sent `no-store`, so the back button after logging out shows nothing.
+- **Still plain HTTP, localhost by default:** the password and the session cookie cross the network unencrypted. The port is still
+  bound to `127.0.0.1`. To use the app from another machine, put a TLS reverse proxy or a VPN/SSH tunnel in front, and only then set
+  `APP_BIND`. On a network also set `APP_DEBUG=false` (debug pages leak code and settings), `SESSION_SECURE_COOKIE=true`, and behind a
+  proxy `TRUSTED_PROXIES`. The login does not replace TLS, and there is no HSTS because the app cannot know whether it sits behind it.
+- **What it is not:** one shared password, with no two-factor, no per-person audit trail and no password-reset flow (re-run the
+  command). That is proportionate for a single person's ledger and not for a team.
 
 ### Phase 3: reports and health (read-only)
 
