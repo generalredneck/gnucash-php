@@ -6,6 +6,8 @@ use App\Gnucash\Services\AccountTree;
 use App\Gnucash\Services\Register as RegisterData;
 use App\Gnucash\Services\RegisterRow;
 use App\Gnucash\Services\RegisterService;
+use App\Gnucash\Support\Amount;
+use App\Gnucash\Write\AmountInput;
 use App\Gnucash\Write\BookLocked;
 use App\Gnucash\Write\ConflictDetected;
 use App\Gnucash\Write\TransactionWriter;
@@ -59,6 +61,16 @@ class Register extends Component
     /** @var array<string,string> */
     public array $formErrors = [];
 
+    /** True while the split editor (any number of lines) is open instead of the one-row editor. */
+    #[Locked]
+    public bool $splitMode = false;
+
+    /** @var array<string,string> date, num, payee of the transaction open in the split editor */
+    public array $split = [];
+
+    /** @var list<array{guid: ?string, account: string, memo: string, debit: string, credit: string}> */
+    public array $lines = [];
+
     public ?string $notice = null;
 
     public ?string $failure = null;
@@ -110,8 +122,23 @@ class Register extends Component
         }
         $valid = \DateTimeImmutable::createFromFormat('!Y-m-d', $today);
         $this->form = $this->blankForm($valid && $valid->format('Y-m-d') === $today ? $today : gmdate('Y-m-d'));
+        $this->splitMode = false;
         $this->editing = 'new';
         $this->token = '';
+    }
+
+    /** Open the split editor on a new transaction, with this account's line already in place. */
+    public function startNewSplit(string $today = ''): void
+    {
+        $this->startNew($today);
+        if ($this->failure !== null) {
+            return;   // editing is unavailable; startNew already said why
+        }
+        $header = $this->form;
+        $this->openSplitEditor(
+            ['date' => $header['date'], 'num' => '', 'payee' => ''],
+            [$this->blankLine($this->ownName()), $this->blankLine()],
+        );
     }
 
     public function startEdit(string $splitGuid, RegisterService $service): void
@@ -129,8 +156,8 @@ class Register extends Component
 
             return;
         }
-        if ($row->isSplit || $row->category === '') {
-            $this->failure = 'Split transactions cannot be edited here. Use GnuCash.';
+        if ($row->category === '') {
+            $this->failure = 'This transaction has only one split and nothing to edit; delete it, or fix it in GnuCash.';
 
             return;
         }
@@ -139,6 +166,12 @@ class Register extends Component
 
             return;
         }
+        if ($row->isSplit) {
+            $this->startSplitEdit($splitGuid, $row);
+
+            return;
+        }
+        $this->splitMode = false;
         $scale = $register->account->scale;
         $this->form = [
             'date' => $row->date, 'num' => $row->num, 'payee' => $row->description,
@@ -150,10 +183,187 @@ class Register extends Component
         $this->editing = $splitGuid;
     }
 
+    // ------------------------------------------------------------------ split editor
+
+    private function ownName(): string
+    {
+        return app(AccountTree::class)->load()[$this->guid]->fullname ?? '';
+    }
+
+    private function scale(): int
+    {
+        return app(AccountTree::class)->load()[$this->guid]->scale ?? 2;
+    }
+
+    /** @return array{guid: ?string, account: string, memo: string, debit: string, credit: string} */
+    private function blankLine(string $account = '', ?string $guid = null): array
+    {
+        return ['guid' => $guid, 'account' => $account, 'memo' => '', 'debit' => '', 'credit' => ''];
+    }
+
+    private function openSplitEditor(array $header, array $lines): void
+    {
+        $this->split = $header;
+        $this->lines = $lines;
+        $this->splitMode = true;
+    }
+
+    /** Open an existing multi-split transaction. $splitGuid is the split of the account being viewed. */
+    private function startSplitEdit(string $splitGuid, RegisterRow $row): void
+    {
+        $writer = $this->writer();
+        if (($blocked = $writer->splitEditBlocker($row->txGuid)) !== null) {
+            $this->failure = $blocked;
+
+            return;
+        }
+        $nodes = app(AccountTree::class)->load();
+        $scale = $nodes[$this->guid]->scale ?? 2;
+        $splits = DB::connection('gnucash')->table('splits')->where('tx_guid', $row->txGuid)->get()
+            ->sortBy(fn ($s) => [$s->guid === $splitGuid ? 0 : 1, -((int) $s->value_num / max(1, (int) $s->value_denom)), $s->guid])->values();
+
+        $lines = [];
+        foreach ($splits as $s) {
+            $node = $nodes[$s->account_guid] ?? null;
+            if ($node === null) {
+                $this->failure = 'A line of this transaction uses an account that is not available here. Fix it in GnuCash.';
+
+                return;
+            }
+            $v = new Amount((int) $s->value_num, (int) $s->value_denom);
+            $lines[] = [
+                'guid' => $s->guid, 'account' => $node->fullname, 'memo' => (string) $s->memo,
+                'debit' => $v->isNegative() || $v->isZero() ? '' : $v->toDecimal(null, $scale),
+                'credit' => $v->isNegative() ? $v->negate()->toDecimal(null, $scale) : '',
+            ];
+        }
+        $this->openSplitEditor(['date' => $row->date, 'num' => $row->num, 'payee' => $row->description], $lines);
+        $this->token = $writer->fingerprint($row->txGuid);
+        $this->editing = $splitGuid;
+    }
+
+    /** From the one-row editor: carry what has been typed into the split editor, then let the person add lines. */
+    public function toSplit(): void
+    {
+        if ($this->editing === null || $this->splitMode) {
+            return;
+        }
+        $this->formErrors = [];
+        $f = $this->form + ['date' => '', 'num' => '', 'payee' => '', 'category' => '', 'memo' => '', 'debit' => '', 'credit' => ''];
+        $debit = trim((string) $f['debit']);
+        $credit = trim((string) $f['credit']);
+
+        $own = $this->blankLine($this->ownName());
+        $other = $this->blankLine(trim((string) $f['category']));
+        $own['memo'] = (string) $f['memo'];
+        $own['debit'] = $debit;
+        $own['credit'] = $credit;
+        // The other side is the mirror image, when exactly one column has an amount.
+        if ($debit !== '' && $credit === '') {
+            $other['credit'] = $debit;
+        } elseif ($credit !== '' && $debit === '') {
+            $other['debit'] = $credit;
+        }
+
+        if ($this->editing !== 'new') {
+            // Keep the identity of the two existing splits so an edit does not replace them.
+            $own['guid'] = $this->editing;
+            $theirs = DB::connection('gnucash')->table('splits')
+                ->where('tx_guid', DB::connection('gnucash')->table('splits')->where('guid', $this->editing)->value('tx_guid'))
+                ->where('guid', '!=', $this->editing)->get(['guid', 'memo']);
+            if ($theirs->count() === 1) {
+                $other['guid'] = $theirs[0]->guid;
+                $other['memo'] = (string) $theirs[0]->memo;
+            }
+        }
+        $this->openSplitEditor(['date' => (string) $f['date'], 'num' => (string) $f['num'], 'payee' => (string) $f['payee']], [$own, $other]);
+    }
+
+    /**
+     * What one more line would have to be for the transaction to balance, ignoring line $except.
+     * Null when some other line cannot be read yet (the person is mid-way through typing).
+     */
+    private function remainder(?int $except = null): ?Amount
+    {
+        $scale = $this->scale();
+        $sum = Amount::zero();
+        foreach ($this->lines as $i => $line) {
+            if ($i === $except) {
+                continue;
+            }
+            $debit = trim((string) ($line['debit'] ?? ''));
+            $credit = trim((string) ($line['credit'] ?? ''));
+            if ($debit === '' && $credit === '') {
+                continue;
+            }
+            [$num, , $message] = AmountInput::parse($debit, $credit, $scale);
+            if ($message !== null) {
+                return null;
+            }
+            $sum = $sum->add(new Amount($num, 10 ** $scale));
+        }
+
+        return $sum->negate();
+    }
+
+    private function putAmount(int $i, Amount $needed): void
+    {
+        $scale = $this->scale();
+        $this->lines[$i]['debit'] = $needed->isZero() || $needed->isNegative() ? '' : $needed->toDecimal(null, $scale);
+        $this->lines[$i]['credit'] = $needed->isNegative() ? $needed->negate()->toDecimal(null, $scale) : '';
+    }
+
+    /** Add a line; when the others are readable and unbalanced it starts with exactly the amount that balances. */
+    public function addLine(): void
+    {
+        if (! $this->splitMode || count($this->lines) >= \App\Gnucash\Write\SplitTransactionValidator::MAX_LINES) {
+            return;
+        }
+        $this->formErrors = [];
+        $this->lines[] = $this->blankLine();
+        if (($needed = $this->remainder(count($this->lines) - 1)) !== null && ! $needed->isZero()) {
+            $this->putAmount(count($this->lines) - 1, $needed);
+        }
+    }
+
+    /** Put on line $i whatever makes debits equal credits. */
+    public function balanceLine(int $i): void
+    {
+        if (! $this->splitMode || ! isset($this->lines[$i])) {
+            return;
+        }
+        $this->formErrors = [];
+        if (($needed = $this->remainder($i)) === null) {
+            $this->formErrors = ['lines' => 'Fix the amounts on the other lines first, then balance.'];
+
+            return;
+        }
+        $this->putAmount($i, $needed);
+    }
+
+    /** Remove a line. A transaction keeps at least two lines, so removing from two just clears the line. */
+    public function removeLine(int $i): void
+    {
+        if (! $this->splitMode || ! isset($this->lines[$i])) {
+            return;
+        }
+        $this->formErrors = [];
+        if (count($this->lines) <= 2) {
+            $this->lines[$i] = $this->blankLine('', $this->lines[$i]['guid'] ?? null);
+
+            return;
+        }
+        unset($this->lines[$i]);
+        $this->lines = array_values($this->lines);
+    }
+
     public function cancel(): void
     {
         $this->editing = null;
         $this->form = [];
+        $this->split = [];
+        $this->lines = [];
+        $this->splitMode = false;
         $this->resetMessages();
     }
 
@@ -165,7 +375,17 @@ class Register extends Component
         $this->formErrors = [];
         $this->failure = null;
         try {
-            if ($this->editing === 'new') {
+            if ($this->splitMode) {
+                $input = $this->split + ['date' => '', 'num' => '', 'payee' => ''];
+                $input['lines'] = $this->lines;
+                if ($this->editing === 'new') {
+                    $this->writer()->createSplit($this->guid, $input);
+                    $this->notice = 'Split transaction added.';
+                } else {
+                    $this->writer()->updateSplit($this->editing, $this->token, $input);
+                    $this->notice = 'Split transaction updated.';
+                }
+            } elseif ($this->editing === 'new') {
                 $this->writer()->create($this->guid, $this->form);
                 $this->notice = 'Transaction added.';
             } else {
@@ -174,6 +394,9 @@ class Register extends Component
             }
             $this->editing = null;
             $this->form = [];
+            $this->split = [];
+            $this->lines = [];
+            $this->splitMode = false;
         } catch (WriteRejected $e) {
             $this->formErrors = $e->errors;
         } catch (BookLocked|ConflictDetected $e) {

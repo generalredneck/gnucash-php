@@ -3,15 +3,15 @@
 A web ledger for GnuCash books stored in **SQLite** (File → Save As → sqlite3 in GnuCash).
 Laravel 12, PHP 8.4, run entirely in Docker. XML books are not supported: convert a *copy*.
 
-## Status: Phase 3 (health checks and reports) complete
+## Status: Phases 0-3 complete, plus the split editor and receipt attach
 
-Phase 3 adds the pages below (all read-only). Phase 2 (editing) adds:
+Phase 3 adds the report and health pages below (read-only). Phase 2 (editing) adds:
 
 | Feature | Notes |
 |---|---|
 | New / edit / delete | inline row editor; Enter saves, Esc cancels; payee and category autocomplete; known payees pre-fill category and amount |
 | Cleared toggle | click the cleared mark (n ↔ c); reconciled (y) is left to GnuCash |
-| Scope | ordinary two-split, same-currency transactions. Split, reconciled, multi-currency and stock transactions stay read-only ("edit in GnuCash") |
+| Scope | same-currency transactions with any number of splits. Reconciled, multi-currency and stock transactions stay read-only ("edit in GnuCash") |
 | Backups | consistent snapshot (`VACUUM INTO`) before a write session, at most one per 10 min, newest 40 kept, in `storage/gnucash/backups/` |
 | Locking | the app holds a `gnclock` row only while writing, and refuses to write if anyone else holds it |
 | Conflict detection | each edit/delete carries a fingerprint; a change made elsewhere is rejected, never overwritten |
@@ -23,6 +23,34 @@ docker compose run --rm app php artisan gnucash:info      # book, schema, lock, 
 docker compose run --rm app php artisan gnucash:backup    # snapshot now
 docker compose run --rm app php artisan gnucash:unlock --host=<host> --pid=<pid>   # clear ONE stale lock (backs up first)
 ```
+
+### Split transactions
+
+`＋ New split transaction`, or `Split…` on any row, opens an editor with one line per split: account, memo, debit, credit.
+
+- A live tally shows `Balanced` or `Out of balance by X`; **⚖** puts the remainder on a line. Saving requires debits to equal credits **exactly**.
+- Every account must use the same currency and decimal scale. Blank lines are ignored; at least two are needed; at most 100.
+- Editing keeps each surviving split's identity (cleared state, action, notes); removed splits are deleted, new lines are added.
+- A transaction with a reconciled (`y`) split, or one whose value differs from its quantity (multi-currency, stock), is refused with a reason.
+
+### Receipts (attach / replace / remove)
+
+Every row has a paperclip control when editing is on (it uploads with the ordinary form, no JavaScript framework).
+
+| | |
+|---|---|
+| Accepted | PDF, JPEG, PNG, GIF, WebP, detected from the file's **content**, never its name or declared type; images must decode with non-zero size |
+| Limit | 15 MB (`GNUCASH_RECEIPT_MAX_KB`); the server's own cap is set in `compose.yaml` and an oversize upload gets the same plain message |
+| Names | generated as `YYYYMMDD-payee.ext` from the transaction (your upload's name is discarded); a clash gets `-2`, `-3`, ... |
+| Never overwritten | a file is created exclusively, and a name the book already points at (even if its file is missing) is never reused |
+| Link | stored as an `assoc_uri` slot holding the bare file name, exactly as GnuCash stores it; one per transaction |
+| Replace | points the transaction at the new file; **the old file stays** in the folder |
+| Remove | removes the link only; **no file is ever deleted** |
+| Safety | the same lock, backup and all-or-nothing rules as any edit; the file is placed only after those pass, and removed again if the database write fails |
+
+The receipts folder is mounted **read-write** in `compose.yaml`. To have desktop GnuCash see uploads, set
+`GNUCASH_RECEIPTS_HOST` to the folder GnuCash uses for its attachments (the default is a private copy under `storage/gnucash/receipts`).
+A change of the server command in `compose.yaml` needs `docker compose up -d --force-recreate`.
 
 **Security:** the app has no login and can write to your book. `compose.yaml` publishes it on
 `127.0.0.1` only. Do not expose it on a network without adding authentication.
@@ -77,7 +105,8 @@ To use a book elsewhere without copying it, set `GNUCASH_BOOK_HOST` (a directory
 Unit tests prove the code does what we think; these prove GnuCash-compatible output, on **copies**:
 
 ```sh
-tools/verify/run.sh          # fixture book: piecash opens the PHP-written result; balances match hand-computed deltas
+tools/verify/run.sh          # fixture book: piecash opens the PHP-written result (including split transactions and receipt
+                             # links); balances match hand-computed deltas
 tools/verify/run.sh --real   # copy of your real book: every column of every written row has the same storage
                              # type as rows GnuCash itself wrote (NULL vs '' vs int vs text), old rows untouched
 ```
@@ -117,4 +146,8 @@ Fixtures contain no real data. `*.gnucash` is git-ignored everywhere except `tes
   is *our reading* of GnuCash's rule: spot-check one busy day against the desktop app.
 - **Receipts** are served only if the filename appears in the book's `assoc_uri` slots and resolves
   inside the receipts directory; non-image/PDF files download instead of rendering.
+- **Oversize uploads:** PHP discards the body of a POST over `post_max_size` before Laravel's session starts, so a flashed
+  message would be lost. The redirect carries a fixed code in the URL instead (`?receipt_problem=too_large`); only that exact
+  code is honoured, and no text is ever read from the URL. The server also runs with `display_errors=0`: PHP's own startup
+  warning would otherwise be printed first and stop the redirect's headers (and cookies) from being sent.
 - The sidebar is rendered server-side on each page load (no JS framework, no build step).

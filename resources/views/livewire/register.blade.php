@@ -14,6 +14,7 @@
         <div class="reg-actions">
             @if ($writable && ! $account->placeholder)
                 <button type="button" class="primary" x-data @click="$wire.startNew(new Date().toLocaleDateString('en-CA'))">＋ New transaction</button>
+                <button type="button" x-data @click="$wire.startNewSplit(new Date().toLocaleDateString('en-CA'))" title="A transaction spread over three or more accounts">＋ New split transaction</button>
             @endif
         </div>
         <div class="reg-totals">
@@ -26,6 +27,9 @@
         </div>
     </header>
 
+    @if (session('receipt_notice'))<div class="banner ok" role="status">{{ session('receipt_notice') }}</div>@endif
+    @if ($tooLarge = \App\Http\Controllers\ReceiptUploadController::problemFromQuery())<div class="banner err" role="alert">{{ $tooLarge }}</div>@endif
+    @if (session('receipt_error'))<div class="banner err" role="alert">{{ session('receipt_error') }}</div>@endif
     @if ($notice)<div class="banner ok" role="status">{{ $notice }}</div>@endif
     @if ($failure)<div class="banner err" role="alert">{{ $failure }}</div>@endif
     @if (! $writable && $unavailable)<div class="muted small" style="margin-bottom:8px">Read-only: {{ $unavailable }}</div>@endif
@@ -58,12 +62,12 @@
         </tr>
         </thead>
         @if ($editing === 'new')
-            <tbody wire:key="new-row">@include('livewire.partials.edit-row')</tbody>
+            <tbody wire:key="new-row">@include($splitMode ? 'livewire.partials.split-editor' : 'livewire.partials.edit-row')</tbody>
         @endif
         @forelse ($rows as $row)
             <tbody x-data="{ open: false }" wire:key="{{ $row->splitGuid }}">
             @if ($editing === $row->splitGuid)
-                @include('livewire.partials.edit-row')
+                @include($splitMode ? 'livewire.partials.split-editor' : 'livewire.partials.edit-row')
             @else
             <tr @class(['split-row' => $row->isSplit])>
                 <td class="nowrap">{{ $row->date }}</td>
@@ -95,7 +99,7 @@
                 <td class="num">{{ $row->credit() ? Money::format($row->credit(), $scale) : '' }}</td>
                 @php($run = $account->natural($row->running))
                 <td @class(['num', 'neg' => $run->isNegative()])>{{ Money::format($run, $scale) }}</td>
-                <td class="c">
+                <td class="c rcpt">
                     @if ($row->attachment)
                         @if ($receipts->exists($row->attachment))
                             <a href="{{ route('receipts.show', ['f' => $row->attachment]) }}" target="_blank" rel="noopener" title="{{ rawurldecode($row->attachment) }}">📎</a>
@@ -103,10 +107,26 @@
                             <span class="missing" title="Missing file: {{ rawurldecode($row->attachment) }}">⚠</span>
                         @endif
                     @endif
+                    @if ($writable)
+                        <form class="rcpt-form" method="post" action="{{ route('receipts.store', $row->txGuid) }}" enctype="multipart/form-data">
+                            @csrf
+                            <button type="button" class="icon" onclick="this.nextElementSibling.click()"
+                                    title="{{ $row->attachment ? 'Replace the receipt' : 'Attach a receipt' }}"
+                                    aria-label="{{ $row->attachment ? 'Replace the receipt' : 'Attach a receipt' }}">{{ $row->attachment ? '↻' : '＋' }}</button>
+                            <input type="file" name="receipt" hidden accept="application/pdf,image/jpeg,image/png,image/gif,image/webp" onchange="this.form.submit()">
+                        </form>
+                        @if ($row->attachment)
+                            <form class="rcpt-form" method="post" action="{{ route('receipts.destroy', $row->txGuid) }}"
+                                  onsubmit="return confirm('Remove the receipt link from this transaction? The file itself stays in the receipts folder.')">
+                                @csrf @method('DELETE')
+                                <button class="icon danger" title="Remove the receipt link" aria-label="Remove the receipt link">✕</button>
+                            </form>
+                        @endif
+                    @endif
                 </td>
                 @if ($writable)
                     <td class="actions nowrap">
-                        @if (! $row->isSplit && $row->category !== '' && $row->reconcile !== 'y')
+                        @if ($row->category !== '' && $row->reconcile !== 'y')
                             <button type="button" class="icon" title="Edit" aria-label="Edit" wire:click="startEdit('{{ $row->splitGuid }}')">✎</button>
                         @endif
                         @if ($row->reconcile !== 'y')

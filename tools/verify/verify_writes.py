@@ -35,10 +35,13 @@ if mode == "fixture":
     #  t1 Hardware: Checking -25.00 -> edited to -27.50, category Supplies -> Food
     #  t2 Farmers market: Cash +80.00, Sales -80.00
     #  deleted "Mystery deposit": Checking +19.99 removed, Imbalance-USD -19.99 removed
+    #  t3 "Big shop" (3 splits): Checking -100.00, Food +60.00, Supplies +40.00
+    #  "Costco" (existing 3-split) edited: Checking -75.25 -> -90.00 (-14.75), new Cash line +14.75
     for k, d in {
-        "Assets:Current Assets:Checking": Decimal("-27.50") - Decimal("19.99"),
-        "Expenses:Food": Decimal("27.50"),
-        "Assets:Current Assets:Cash": Decimal("80.00"),
+        "Assets:Current Assets:Checking": Decimal("-27.50") - Decimal("19.99") - Decimal("100.00") - Decimal("14.75"),
+        "Expenses:Food": Decimal("27.50") + Decimal("60.00"),
+        "Expenses:Supplies": Decimal("40.00"),
+        "Assets:Current Assets:Cash": Decimal("80.00") + Decimal("14.75"),
         "Income:Sales": Decimal("-80.00"),
         "Imbalance-USD": Decimal("19.99"),
     }.items():
@@ -48,7 +51,7 @@ if mode == "fixture":
         for a in b.accounts:
             got = a.get_balance(recurse=False, natural_sign=False)
             check(got == expected[a.fullname], f"balance {a.fullname}: piecash={got} expected={expected[a.fullname]}")
-        check(len(b.transactions) == golden["transaction_count"] + 2 - 1, f"transaction count {len(b.transactions)}")
+        check(len(b.transactions) == golden["transaction_count"] + 3 - 1, f"transaction count {len(b.transactions)}")
         for t in b.transactions:
             check(sum(s.value for s in t.splits) == 0, f"unbalanced tx {t.description}")
             check(len(t.splits) >= 2, f"short tx {t.description}")
@@ -62,6 +65,52 @@ if mode == "fixture":
         cash = [s for s in f.splits if s.account.fullname.endswith("Cash")][0]
         check(cash.reconcile_state == "c", "cleared flag")
         check(cash.memo == "booth", "memo")
+
+        # split transactions
+        big = by["Big shop"]
+        check(len(big.splits) == 3, f"Big shop splits: {len(big.splits)}")
+        check({s.account.fullname: (s.value, s.memo) for s in big.splits} == {
+            "Assets:Current Assets:Checking": (Decimal("-100.00"), "card"),
+            "Expenses:Food": (Decimal("60.00"), "groceries"),
+            "Expenses:Supplies": (Decimal("40.00"), ""),
+        }, "Big shop lines")
+        check(big.post_date.isoformat() == "2026-02-10", "Big shop date")
+        check(big.currency.mnemonic == "USD", "Big shop currency")
+        costco = by.get("Costco run")
+        check(costco is not None, "edited Costco transaction missing")
+        if costco is not None:
+            check({s.account.fullname: s.value for s in costco.splits} == {
+                "Assets:Current Assets:Checking": Decimal("-90.00"), "Expenses:Food": Decimal("60.00"),
+                "Expenses:Supplies": Decimal("15.25"), "Assets:Current Assets:Cash": Decimal("14.75"),
+            }, "edited Costco lines")
+            check(all(s.quantity == s.value for s in costco.splits), "Costco value != quantity")
+        check("Costco" not in by, "old Costco description still present")
+
+        # receipts, as piecash reads them
+        import os
+
+        rc = meta["receipts"]
+        def link(t):
+            try:
+                return t["assoc_uri"].value      # piecash returns a Slot object
+            except KeyError:
+                return None
+        check(link(h) is None, f"detached receipt still linked: {link(h)}")
+        check(link(f) == rc["t2b"], f"replaced receipt: piecash={link(f)} expected={rc['t2b']}")
+        check(link(big) == rc["t3"], f"split-transaction receipt: {link(big)}")
+        check(link(by["Groceries"]) == "receipt-1.jpg", "fixture's own receipt link disturbed")
+        on_disk = set(os.listdir("/v/receipts"))
+        check(on_disk == {rc["t1"], rc["t2a"], rc["t2b"], rc["t3"]}, f"receipt files on disk: {sorted(on_disk)}")
+        for key, sig in (("t1", b"\x89PNG"), ("t2a", b"%PDF-"), ("t2b", b"\x89PNG"), ("t3", b"\xff\xd8\xff")):
+            check(open(f"/v/receipts/{rc[key]}", "rb").read(8).startswith(sig), f"{rc[key]} content does not match its extension")
+        check(all(re.fullmatch(r"\d{8}-[a-z0-9-]+\.(pdf|png|jpg)", n) for n in on_disk), f"unexpected file names {sorted(on_disk)}")
+    # one assoc_uri slot per transaction, none dangling
+    check(c.execute("select count(*) from (select obj_guid from slots where name='assoc_uri' group by obj_guid having count(*)>1)").fetchone()[0] == 0, "more than one assoc_uri on a transaction")
+    # the edited Costco transaction kept the identity of the splits that survived the edit
+    pc = sqlite3.connect(f"file:{pristine}?mode=ro", uri=True)
+    old = {r[0] for r in pc.execute("select guid from splits where tx_guid=?", (meta["costco"],))}
+    now = {r[0] for r in c.execute("select guid from splits where tx_guid=?", (meta["costco"],))}
+    check(old <= now and len(now) == len(old) + 1, f"Costco split identity: old={len(old)} now={len(now)} kept={len(old & now)}")
     # slot consistency: exactly one date-posted per transaction, equal to post_date
     for guid, pd in c.execute("select guid, post_date from transactions"):
         rows = c.execute("select gdate_val from slots where obj_guid=? and name='date-posted'", (guid,)).fetchall()
@@ -86,7 +135,10 @@ else:  # real: storage-type conformance against rows GnuCash wrote
         return out
 
     new_tx = [g for (g,) in c.execute("select guid from transactions") if g not in old_tx]
-    check(len(new_tx) == 2, f"expected 2 surviving new transactions, found {len(new_tx)}")
+    check(len(new_tx) == 3, f"expected 3 surviving new transactions, found {len(new_tx)}")
+    check(c.execute("select count(*) from splits where tx_guid=?", (meta["t4"],)).fetchone()[0] == 4, "edited split transaction should have 4 splits")
+    check(c.execute("select count(*) from transactions where guid=? and post_date='2026-12-16 10:59:00' and num='9'", (meta["t4"],)).fetchone()[0] == 1, "edited split transaction header")
+    check(c.execute("select string_val from slots where obj_guid=? and name='assoc_uri'", (meta["t4"],)).fetchone() == (meta["receipt"],), "receipt link on the split transaction")
     check(meta["deleted"] not in {g for (g,) in c.execute("select guid from transactions")}, "deleted tx survived")
     marks = ",".join("?" * len(new_tx))
 
@@ -98,7 +150,7 @@ else:  # real: storage-type conformance against rows GnuCash wrote
         for col, ts in php.items():
             check(ts <= gnucash[col], f"{table}.{col}: PHP wrote {sorted(ts)}, GnuCash wrote {sorted(gnucash[col])}")
 
-    for name in ("date-posted",):
+    for name in ("date-posted", "assoc_uri"):
         gnucash = types(p, "slots", "where name=?", (name,))
         php = types(c, "slots", f"where name=? and obj_guid in ({marks})", (name, *new_tx))
         for col, ts in php.items():

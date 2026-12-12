@@ -2,6 +2,7 @@
 
 namespace App\Gnucash\Write;
 
+use App\Gnucash\Receipts\ReceiptStore;
 use App\Gnucash\Services\AccountTree;
 use Closure;
 use Illuminate\Database\Connection;
@@ -26,8 +27,10 @@ class TransactionWriter
     public function __construct(
         private AccountTree $tree,
         private TransactionValidator $validator,
+        private SplitTransactionValidator $splitValidator,
         private LockManager $locks,
         private BackupService $backups,
+        private ReceiptStore $receipts,
     ) {}
 
     /** Why editing is unavailable right now, or null when it is available. */
@@ -114,6 +117,180 @@ class TransactionWriter
             $this->setSlot($db, $txGuid, 'date-posted', gdate: str_replace('-', '', $v->date));
             $this->assertBalanced($db, $txGuid);
         });
+    }
+
+    // ------------------------------------------------------------------ transactions with any number of splits
+
+    /**
+     * Why a transaction cannot be opened in the split editor, or null if it can. Looks only at structure that
+     * GnuCash would lose or that we cannot represent; account problems are left for the editor to show and fix.
+     */
+    public function splitEditBlocker(string $txGuid): ?string
+    {
+        $splits = DB::connection('gnucash')->table('splits')->where('tx_guid', $txGuid)->get();
+
+        return $this->blocker($splits);
+    }
+
+    /**
+     * Create a transaction with two or more splits. $accountGuid is the register it is entered from: one line must use it,
+     * so the new transaction shows up where the person is looking.
+     *
+     * @param  array<string,mixed>  $input  see SplitTransactionValidator
+     */
+    public function createSplit(string $accountGuid, array $input): string
+    {
+        $v = $this->splitValidator->validate($input, $this->tree->load(), $accountGuid);
+
+        return $this->guarded(function (Connection $db) use ($v) {
+            $txGuid = self::guid();
+            $db->table('transactions')->insert([
+                'guid' => $txGuid,
+                'currency_guid' => $v->currencyGuid,
+                'num' => $v->num,
+                'post_date' => $v->date.' 10:59:00',
+                'enter_date' => gmdate('Y-m-d H:i:s'),
+                'description' => $v->description,
+            ]);
+            foreach ($v->lines as $line) {
+                $this->insertSplit($db, $txGuid, $line['account'], $line['memo'], $line['num'], $v->denom);
+            }
+            $this->setSlot($db, $txGuid, 'date-posted', gdate: str_replace('-', '', $v->date));
+            $this->assertBalanced($db, $txGuid);
+
+            return $txGuid;
+        });
+    }
+
+    /**
+     * Replace the lines of the transaction containing $splitGuid. A line that carries the guid of an existing split
+     * keeps that split (so its cleared state, action text and slots survive); lines without a guid are new splits;
+     * existing splits that no line mentions are deleted.
+     *
+     * @param  array<string,mixed>  $input  see SplitTransactionValidator
+     */
+    public function updateSplit(string $splitGuid, string $token, array $input): void
+    {
+        $anchor = DB::connection('gnucash')->table('splits')->where('guid', $splitGuid)->first();
+        if ($anchor === null) {
+            throw WriteRejected::because('That transaction no longer exists.');
+        }
+        $v = $this->splitValidator->validate($input, $this->tree->load());
+
+        $this->guarded(function (Connection $db) use ($splitGuid, $token, $v) {
+            $anchor = $db->table('splits')->where('guid', $splitGuid)->first();
+            if ($anchor === null) {
+                throw new ConflictDetected('That transaction was deleted elsewhere.');
+            }
+            $txGuid = $anchor->tx_guid;
+            $this->assertFingerprint($db, $txGuid, $token);
+            $existing = $db->table('splits')->where('tx_guid', $txGuid)->get();
+            if (($reason = $this->blocker($existing)) !== null) {
+                throw WriteRejected::because($reason);
+            }
+
+            // The form is client-supplied: a line may only claim a split that belongs to THIS transaction.
+            $existingGuids = $existing->pluck('guid')->all();
+            $claimed = [];
+            foreach ($v->lines as $i => $line) {
+                if ($line['guid'] === null) {
+                    continue;
+                }
+                if (! in_array($line['guid'], $existingGuids, true)) {
+                    throw new WriteRejected(["lines.$i.guid" => 'Line '.($i + 1).': This line does not match a split of the transaction. Reload and try again.']);
+                }
+                $claimed[] = $line['guid'];
+            }
+
+            $db->table('transactions')->where('guid', $txGuid)->update([
+                'currency_guid' => $v->currencyGuid,
+                'num' => $v->num,
+                'post_date' => $v->date.' 10:59:00',
+                'description' => $v->description,
+            ]);
+
+            $removed = array_values(array_diff($existingGuids, $claimed));
+            if ($removed !== []) {
+                $db->table('slots')->whereIn('obj_guid', $removed)->delete();
+                $db->table('splits')->whereIn('guid', $removed)->delete();
+            }
+            foreach ($v->lines as $line) {
+                if ($line['guid'] === null) {
+                    $this->insertSplit($db, $txGuid, $line['account'], $line['memo'], $line['num'], $v->denom);
+                } else {
+                    $db->table('splits')->where('guid', $line['guid'])->update([
+                        'account_guid' => $line['account'],
+                        'memo' => $line['memo'],
+                        'value_num' => $line['num'], 'value_denom' => $v->denom,
+                        'quantity_num' => $line['num'], 'quantity_denom' => $v->denom,
+                    ]);
+                }
+            }
+            $this->setSlot($db, $txGuid, 'date-posted', gdate: str_replace('-', '', $v->date));
+            $this->assertBalanced($db, $txGuid);
+        });
+    }
+
+    /** Structural reasons we must not rewrite a transaction's splits, shared by the split editor and its guard. */
+    private function blocker($splits): ?string
+    {
+        if ($splits->isEmpty()) {
+            return 'This transaction has no splits.';
+        }
+        if ($splits->contains(fn ($s) => $s->reconcile_state === 'y')) {
+            return 'This transaction has a reconciled split. Un-reconcile it in GnuCash first.';
+        }
+        if ($splits->contains(fn ($s) => $s->value_denom != $s->quantity_denom || $s->value_num != $s->quantity_num)) {
+            return 'This transaction spans different commodities and cannot be edited here.';
+        }
+
+        return null;
+    }
+
+    // ------------------------------------------------------------------ receipts (the assoc_uri link on a transaction)
+
+    /**
+     * Attach an uploaded file to a transaction as its receipt, replacing any link it already had.
+     * The file lands in the receipts folder under a generated name, which is also what the book stores.
+     * Nothing is deleted: a replaced receipt's file stays in the folder. Returns the stored file name.
+     *
+     * Order matters: the book is checked, locked and backed up first, and the file is only copied in once
+     * that has succeeded, so a locked book never leaves an orphan file behind.
+     */
+    public function attachReceipt(string $txGuid, string $uploadedPath): string
+    {
+        $ext = $this->receipts->inspect($uploadedPath);
+        $placed = null;
+        try {
+            return $this->guarded(function (Connection $db) use ($txGuid, $uploadedPath, $ext, &$placed) {
+                $tx = $db->table('transactions')->where('guid', $txGuid)->first();
+                if ($tx === null) {
+                    throw new ConflictDetected('That transaction no longer exists.');
+                }
+                $taken = fn (string $name) => $db->table('slots')->where('name', 'assoc_uri')->where('string_val', $name)->exists();
+                $placed = $this->receipts->place($uploadedPath, $ext, substr($tx->post_date, 0, 10), (string) $tx->description, $taken);
+                $this->setSlot($db, $txGuid, 'assoc_uri', string: $placed);
+
+                return $placed;
+            });
+        } catch (\Throwable $e) {
+            // Undo the file copy, unless the book does point at it (a failure after the commit must not break the link).
+            if ($placed !== null && ! DB::connection('gnucash')->table('slots')->where('name', 'assoc_uri')->where('string_val', $placed)->exists()) {
+                $this->receipts->discard($placed);
+            }
+            throw $e;
+        }
+    }
+
+    /** Remove a transaction's receipt link. The file itself is left in the receipts folder. False if there was no link. */
+    public function detachReceipt(string $txGuid): bool
+    {
+        $link = fn ($q) => $q->where('obj_guid', $txGuid)->where('name', 'assoc_uri');
+        if (! $link(DB::connection('gnucash')->table('slots'))->exists()) {
+            return false;
+        }
+
+        return $this->guarded(fn (Connection $db) => $link($db->table('slots'))->delete() > 0);
     }
 
     public function delete(string $txGuid, string $token): void

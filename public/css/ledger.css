@@ -146,3 +146,28 @@ details.check summary { cursor: pointer; padding: 8px 0; display: flex; gap: 10p
   .statement tr.parent { cursor: auto; }
 }
 .statement tbody td { vertical-align: middle; }
+
+/* ---- split editor ---- */
+.split-editor > td { padding: 10px 12px; background: #f7f9fe; }
+.se-head { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
+.se-head label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 2px; }
+.se-head label.grow { flex: 1; min-width: 220px; }
+.se-title { margin-left: auto; font-weight: 600; color: var(--muted); }
+.se-lines { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.se-lines th { text-align: left; font-size: 12px; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.se-lines th.num { text-align: right; }
+.se-lines td { padding: 3px 6px; }
+.se-lines input { width: 100%; box-sizing: border-box; }
+.se-lines input.num { text-align: right; }
+.se-lines tr.mine td:first-child input { border-color: var(--accent); background: #f3f7ff; }
+.se-lines tfoot td { border-top: 1px solid var(--line); padding: 6px 8px; }
+.se-lines td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.se-status .ok { color: #14532d; } .se-status .bad { color: var(--neg); } .se-status .warn { color: #92600a; }
+.se-errors { margin: 8px 0 0; padding-left: 18px; color: var(--neg); }
+.se-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.se input.err, .se-lines input.err { border-color: var(--neg); background: #fff5f5; }
+
+/* ---- receipts ---- */
+td.rcpt { white-space: nowrap; }
+.rcpt-form { display: inline; margin: 0; }
+td.rcpt .icon { opacity: .55; } td.rcpt:hover .icon, td.rcpt .icon:focus { opacity: 1; }

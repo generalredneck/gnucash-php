@@ -8,6 +8,9 @@ return [
     'receipts_path' => env('GNUCASH_RECEIPTS_PATH', storage_path('gnucash/receipts')),
 
     // Master switch for every write. Set GNUCASH_WRITABLE=false to make the app strictly read-only.
+    // Largest receipt file accepted (KB). PHP's own upload limits (see compose.yaml) must be at least this high.
+    'receipt_max_kb' => (int) env('GNUCASH_RECEIPT_MAX_KB', 15360),
+
     'writable' => (bool) env('GNUCASH_WRITABLE', true),
 
     // Snapshots taken (via SQLite VACUUM INTO) before a write session.

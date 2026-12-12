@@ -4,11 +4,7 @@ namespace App\Gnucash\Write;
 
 use App\Gnucash\Services\AccountNode;
 use App\Gnucash\Support\AccountType;
-use App\Gnucash\Support\Amount;
-use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
-use OverflowException;
-use InvalidArgumentException;
 
 /**
  * Turns raw form input into a ValidatedTransaction, or throws WriteRejected listing every problem.
@@ -19,13 +15,6 @@ use InvalidArgumentException;
  */
 class TransactionValidator
 {
-    private const MAX_TEXT = 1000;
-
-    private const MAX_NUM = 100;
-
-    /** Amounts above this are almost certainly typos (and would risk 64-bit overflow in sums). */
-    private const MAX_MAJOR_UNITS = '999999999999';
-
     /** @param array<string, AccountNode> $nodes visible accounts keyed by guid */
     public function validate(string $ownAccountGuid, array $input, array $nodes): ValidatedTransaction
     {
@@ -38,26 +27,9 @@ class TransactionValidator
             throw WriteRejected::because('This account is a placeholder and cannot hold transactions.');
         }
 
-        // Date
-        $date = trim((string) ($input['date'] ?? ''));
-        $d = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-        if ($d === false || $d->format('Y-m-d') !== $date) {
-            $errors['date'] = 'Enter a valid date.';
-        } elseif ((int) $d->format('Y') < 1971 || (int) $d->format('Y') > 2100) {
-            $errors['date'] = 'Date must be between 1971 and 2100.';
-        }
-
-        // Text fields
-        $num = $this->clean((string) ($input['num'] ?? ''));
-        $description = $this->clean((string) ($input['payee'] ?? ''));
-        $memo = $this->clean((string) ($input['memo'] ?? ''));
-        if (mb_strlen($num) > self::MAX_NUM) {
-            $errors['num'] = 'Number is too long.';
-        }
-        if (mb_strlen($description) > self::MAX_TEXT) {
-            $errors['payee'] = 'Payee is too long.';
-        }
-        if (mb_strlen($memo) > self::MAX_TEXT) {
+        [$date, $num, $description] = HeaderInput::read($input, $errors);
+        $memo = HeaderInput::clean((string) ($input['memo'] ?? ''));
+        if (mb_strlen($memo) > HeaderInput::MAX_TEXT) {
             $errors['memo'] = 'Memo is too long.';
         }
 
@@ -100,36 +72,10 @@ class TransactionValidator
         }
 
         // Amount
-        $debit = trim((string) ($input['debit'] ?? ''));
-        $credit = trim((string) ($input['credit'] ?? ''));
-        $ownNum = null;
         $denom = 10 ** $own->scale;
-        if ($debit !== '' && $credit !== '') {
-            $errors['debit'] = 'Enter an amount in one column only.';
-        } elseif ($debit === '' && $credit === '') {
-            $errors['debit'] = 'Enter an amount.';
-        } else {
-            $raw = str_replace(',', '', $debit !== '' ? $debit : $credit);
-            $field = $debit !== '' ? 'debit' : 'credit';
-            try {
-                $amount = Amount::fromDecimal($raw);
-                if ($amount->isZero()) {
-                    $errors[$field] = 'Amount cannot be zero.';
-                } elseif ($amount->isNegative()) {
-                    $errors[$field] = 'Enter a positive amount; use the other column for the opposite direction.';
-                } elseif (bccomp($amount->toDecimal(6), self::MAX_MAJOR_UNITS, 6) > 0) {
-                    $errors[$field] = 'Amount is too large.';
-                } elseif ($denom % $amount->denom !== 0) {
-                    $errors[$field] = "This account allows at most {$own->scale} decimal places.";
-                } else {
-                    $ownNum = intdiv($denom, $amount->denom) * $amount->num;
-                    if ($credit !== '') {
-                        $ownNum = -$ownNum;
-                    }
-                }
-            } catch (InvalidArgumentException|OverflowException) {
-                $errors[$field] = 'Enter a plain number such as 12.34.';
-            }
+        [$ownNum, $amountField, $amountMessage] = AmountInput::parse((string) ($input['debit'] ?? ''), (string) ($input['credit'] ?? ''), $own->scale);
+        if ($amountMessage !== null) {
+            $errors[$amountField] = $amountMessage;
         }
 
         if ($errors !== []) {
@@ -137,11 +83,5 @@ class TransactionValidator
         }
 
         return new ValidatedTransaction($date, $num, $description, $memo, $own->guid, $other->guid, $currencyGuid, $denom, $ownNum);
-    }
-
-    /** Trim, drop control characters (keeping nothing that could break a single-line field). */
-    private function clean(string $s): string
-    {
-        return trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s));
     }
 }

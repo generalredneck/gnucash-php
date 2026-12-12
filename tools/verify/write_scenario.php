@@ -30,7 +30,24 @@ $byName = fn (string $n) => collect($nodes)->first(fn ($x) => $x->fullname === $
 $w = app(App\Gnucash\Write\TransactionWriter::class);
 $pdo = new PDO('sqlite:'.$book);
 $ownSplit = fn (string $tx, string $acct) => $pdo->query("select guid from splits where tx_guid='$tx' and account_guid='$acct'")->fetchColumn();
+// Receipts: tiny genuine files, uploaded from outside the receipts folder, which lives under the verify dir.
+$receiptsDir = dirname($book).'/receipts';
+@mkdir($receiptsDir);
+config(['gnucash.receipts_path' => $receiptsDir]);
+$sample = [
+    'png' => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='),
+    'jpg' => base64_decode('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k='),
+    'pdf' => "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 10]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
+];
+$upload = function (string $kind) use ($sample): string {
+    $p = tempnam(sys_get_temp_dir(), 'vrf');
+    file_put_contents($p, $sample[$kind]);
+
+    return $p;
+};
 $in = fn (array $o) => array_merge(['num' => '', 'memo' => '', 'debit' => '', 'credit' => ''], $o);
+$ln = fn (string $account, string $debit = '', string $credit = '', string $memo = '', ?string $guid = null) => ['guid' => $guid, 'account' => $account, 'memo' => $memo, 'debit' => $debit, 'credit' => $credit];
+$splitGuid = fn (string $tx, string $leafName) => $pdo->query("select s.guid from splits s join accounts a on a.guid=s.account_guid where s.tx_guid='$tx' and a.name='$leafName'")->fetchColumn();
 
 if ($mode === 'fixture') {
     $checking = $byName('Assets:Current Assets:Checking');
@@ -42,7 +59,29 @@ if ($mode === 'fixture') {
     $mystery = $pdo->query("select guid from transactions where description='Mystery deposit'")->fetchColumn();
     $w->delete($mystery, $w->fingerprint($mystery));
     $w->setCleared($ownSplit($t2, $cash), true);
-    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $mystery]));
+
+    // Split transactions. Hand-computed effect (see verify_writes.py):
+    //  t3 "Big shop": Checking -100.00, Food +60.00, Supplies +40.00
+    //  "Costco" (existing 3-split): Checking -75.25 -> -90.00, plus a NEW Cash line +14.75; Supplies/Food unchanged
+    $t3 = $w->createSplit($checking, ['date' => '2026-02-10', 'num' => '', 'payee' => 'Big shop', 'lines' => [
+        $ln('Assets:Current Assets:Checking', '', '100.00', 'card'), $ln('Expenses:Food', '60.00', '', 'groceries'), $ln('Expenses:Supplies', '40.00'),
+    ]]);
+    $costco = $pdo->query("select guid from transactions where description='Costco'")->fetchColumn();
+    $w->updateSplit($splitGuid($costco, 'Checking'), $w->fingerprint($costco), ['date' => '2026-01-09', 'num' => '', 'payee' => 'Costco run', 'lines' => [
+        $ln('Assets:Current Assets:Checking', '', '90.00', '', $splitGuid($costco, 'Checking')),
+        $ln('Expenses:Food', '60.00', '', '', $splitGuid($costco, 'Food')),
+        $ln('Expenses:Supplies', '15.25', '', '', $splitGuid($costco, 'Supplies')),
+        $ln('Assets:Current Assets:Cash', '14.75'),
+    ]]);
+
+    // Receipts: attach then detach (link gone, file stays); attach then replace; attach to a split transaction.
+    $r1 = $w->attachReceipt($t1, $upload('png'));
+    $w->detachReceipt($t1);
+    $r2a = $w->attachReceipt($t2, $upload('pdf'));
+    $r2b = $w->attachReceipt($t2, $upload('png'));
+    $r3 = $w->attachReceipt($t3, $upload('jpg'));
+    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
+        'receipts' => ['t1' => $r1, 't2a' => $r2a, 't2b' => $r2b, 't3' => $r3]]));
 } else {
     // Real-book copy: pick a busy bank account and any ordinary expense account.
     $bank = collect($nodes)->filter(fn ($n) => $n->type->value === 'BANK' && ! $n->placeholder && $n->splitCount > 0)->sortByDesc('splitCount')->first();
@@ -54,6 +93,17 @@ if ($mode === 'fixture') {
     $w->setCleared($ownSplit($t2, $bank->guid), true);
     $t3 = $w->create($bank->guid, $in(['date' => '2026-12-14', 'payee' => 'Verify three', 'category' => $exp->fullname, 'credit' => '1.00']));
     $w->delete($t3, $w->fingerprint($t3));
-    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $t3]));
+    // A split transaction created, then edited into four lines (keeping the first three splits).
+    $t4 = $w->createSplit($bank->guid, ['date' => '2026-12-15', 'num' => '', 'payee' => 'Verify split', 'lines' => [
+        $ln($bank->fullname, '', '30.00', 'm1'), $ln($exp->fullname, '10.00', '', 'm2'), $ln($exp2->fullname, '20.00'),
+    ]]);
+    $w->updateSplit($splitGuid($t4, $bank->name), $w->fingerprint($t4), ['date' => '2026-12-16', 'num' => '9', 'payee' => 'Verify split', 'lines' => [
+        $ln($bank->fullname, '', '40.00', 'm1', $splitGuid($t4, $bank->name)),
+        $ln($exp->fullname, '10.00', '', 'm2', $pdo->query("select s.guid from splits s where s.tx_guid='$t4' and s.account_guid='{$exp->guid}'")->fetchColumn()),
+        $ln($exp2->fullname, '20.00', '', '', $pdo->query("select s.guid from splits s where s.tx_guid='$t4' and s.account_guid='{$exp2->guid}'")->fetchColumn()),
+        $ln($exp->fullname, '10.00', '', 'extra'),
+    ]]);
+    $r4 = $w->attachReceipt($t4, $upload('pdf'));
+    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4]));
 }
 echo "scenario ok ($mode)\n";

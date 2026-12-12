@@ -14,5 +14,14 @@ return Application::configure(basePath: dirname(__DIR__))
         //
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // A POST bigger than PHP's post_max_size arrives with its body (and CSRF token) already dropped.
+        // For a receipt upload that is a mistake worth explaining, not an error page.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\PostTooLargeException $e, \Illuminate\Http\Request $request) {
+            if (! $request->is('transactions/*/receipt')) {
+                return null;
+            }
+
+            // This middleware runs before the session starts, so a flashed message would be lost: put a fixed code in the URL.
+            return redirect()->to(\App\Http\Controllers\ReceiptUploadController::tooLargeRedirectUrl());
+        });
     })->create();

@@ -19,6 +19,7 @@
     <td class="actions nowrap">
         <button type="button" class="primary" wire:click="save" wire:loading.attr="disabled">Save</button>
         <button type="button" wire:click="cancel">Cancel</button>
+        <button type="button" wire:click="toSplit" title="Spread this over more than two accounts">Split…</button>
     </td>
 </tr>
 @if ($formErrors)

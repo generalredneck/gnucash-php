@@ -94,16 +94,21 @@ it('pre-fills the form when editing and saves changes', function () {
     expect((int) sqlite($path)->query("select value_num from splits where guid='$split'")->fetchColumn())->toBe(31000);
 });
 
-it('refuses to open the editor for split or reconciled transactions', function () {
+it('opens a split transaction in the split editor, and still refuses reconciled ones', function () {
     $path = writableBook();
     [, $costco] = rowGuid($path, 'Costco', CHK);
     Livewire::test(Register::class, ['guid' => accountGuid(CHK)])
-        ->call('startEdit', $costco)->assertSet('editing', null)->assertSee('Split transactions cannot be edited here');
+        ->call('startEdit', $costco)->assertSet('editing', $costco)->assertSet('splitMode', true)->assertCount('lines', 3);
 
     [, $y] = rowGuid($path, 'Deposit cash', CHK);
     sqlite($path)->exec("update splits set reconcile_state='y' where guid='$y'");
     Livewire::test(Register::class, ['guid' => accountGuid(CHK)])
         ->call('startEdit', $y)->assertSet('editing', null)->assertSee('only be changed in GnuCash');
+
+    // a reconciled split anywhere in a split transaction blocks the split editor too
+    sqlite($path)->exec("update splits set reconcile_state='y' where guid in (select s.guid from splits s join transactions t on t.guid=s.tx_guid where t.description='Costco' and s.value_num = 1525)");
+    Livewire::test(Register::class, ['guid' => accountGuid(CHK)])
+        ->call('startEdit', $costco)->assertSet('editing', null)->assertSet('splitMode', false)->assertSee('reconciled split');
 });
 
 it('detects that GnuCash changed the transaction while the editor was open', function () {
