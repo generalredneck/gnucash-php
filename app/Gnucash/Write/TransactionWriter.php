@@ -302,6 +302,127 @@ class TransactionWriter
         });
     }
 
+    /**
+     * Imports reviewed CSV rows into one account as ONE guarded write: all of them land, or none do.
+     *
+     *   add    a new two-split transaction (this account against the row's category), stamped with an
+     *          "online_id" slot on this account's split so the same line is recognised if it is imported again
+     *   clear  mark an existing split cleared (n -> c) and stamp the same online_id on it
+     *
+     * Rows are validated first (errors come back keyed "rows.<n>"); under the lock, lines already imported are skipped,
+     * so a double submit cannot import twice, and a "clear" whose split changed since the preview aborts the import.
+     *
+     * @param  list<array{i:int, action:string, date:string, num?:string, payee:string, memo?:string, category?:string, amount:int, id:string, split?:?string}>  $rows
+     * @return array{added:int, cleared:int, skipped:int}
+     */
+    public function importRows(string $accountGuid, array $rows): array
+    {
+        if (count($rows) > (int) config('gnucash.import_max_rows')) {
+            throw WriteRejected::because('Too many rows in one import.');
+        }
+        $nodes = $this->tree->load();
+        $own = $nodes[$accountGuid] ?? throw WriteRejected::because('Unknown account.');
+        $errors = [];
+        $adds = $clears = [];
+        $seenIds = [];
+        foreach ($rows as $row) {
+            $n = (int) ($row['i'] ?? 0);
+            $action = $row['action'] ?? '';
+            if ($action === 'skip') {
+                continue;
+            }
+            $id = (string) ($row['id'] ?? '');
+            if (! in_array($action, ['add', 'clear'], true) || ! preg_match('/^csv1:[0-9a-f]{40}$/', $id) || isset($seenIds[$id])) {
+                $errors["rows.$n"] = 'This row cannot be imported.';
+
+                continue;
+            }
+            $seenIds[$id] = true;
+            $amount = (int) ($row['amount'] ?? 0);
+            if ($amount === 0) {
+                $errors["rows.$n"] = 'The amount is zero.';
+
+                continue;
+            }
+            if ($action === 'clear') {
+                $split = (string) ($row['split'] ?? '');
+                if (! preg_match('/^[0-9a-f]{32}$/', $split)) {
+                    $errors["rows.$n"] = 'There is no transaction to clear.';
+
+                    continue;
+                }
+                $clears[] = ['id' => $id, 'split' => $split, 'amount' => $amount, 'n' => $n];
+
+                continue;
+            }
+            $dec = (new \App\Gnucash\Support\Amount(abs($amount), 10 ** $own->scale))->toDecimal($own->scale);
+            try {
+                $adds[] = ['id' => $id, 'v' => $this->validator->validate($accountGuid, [
+                    'date' => $row['date'] ?? '', 'num' => $row['num'] ?? '', 'payee' => $row['payee'] ?? '', 'memo' => $row['memo'] ?? '',
+                    'category' => $row['category'] ?? '', $amount > 0 ? 'debit' : 'credit' => $dec,
+                ], $nodes)];
+            } catch (WriteRejected $e) {
+                $errors["rows.$n"] = implode(' ', $e->errors);
+            }
+        }
+        if ($errors !== []) {
+            throw new WriteRejected($errors);
+        }
+        if ($adds === [] && $clears === []) {
+            return ['added' => 0, 'cleared' => 0, 'skipped' => count($rows)];
+        }
+
+        $scaleDenom = 10 ** $own->scale;
+
+        return $this->guarded(function (Connection $db) use ($accountGuid, $adds, $clears, $rows, $scaleDenom) {
+            $ids = array_merge(array_column($adds, 'id'), array_column($clears, 'id'));
+            $done = $db->table('slots as o')->join('splits as s', 's.guid', '=', 'o.obj_guid')
+                ->where('o.name', 'online_id')->where('s.account_guid', $accountGuid)->whereIn('o.string_val', $ids)
+                ->pluck('o.string_val')->flip()->all();
+            $now = gmdate('Y-m-d H:i:s');
+            $added = $cleared = 0;
+
+            foreach ($adds as $a) {
+                if (isset($done[$a['id']])) {
+                    continue;
+                }
+                $v = $a['v'];
+                $txGuid = self::guid();
+                $db->table('transactions')->insert([
+                    'guid' => $txGuid, 'currency_guid' => $v->currencyGuid, 'num' => $v->num,
+                    'post_date' => $v->date.' 10:59:00', 'enter_date' => $now, 'description' => $v->description,
+                ]);
+                $own = $this->insertSplitReturning($db, $txGuid, $v->ownAccountGuid, $v->memo, $v->ownNum, $v->denom);
+                $this->insertSplit($db, $txGuid, $v->otherAccountGuid, '', -$v->ownNum, $v->denom);
+                $this->setSlot($db, $txGuid, 'date-posted', gdate: str_replace('-', '', $v->date));
+                $this->setSlot($db, $own, 'online_id', $a['id']);
+                $this->assertBalanced($db, $txGuid);
+                $added++;
+            }
+            foreach ($clears as $c) {
+                if (isset($done[$c['id']])) {
+                    continue;
+                }
+                $split = $db->table('splits')->where('guid', $c['split'])->where('account_guid', $accountGuid)->first();
+                if ($split === null || (int) $split->quantity_denom === 0) {
+                    throw new ConflictDetected('A transaction you were going to mark cleared no longer exists. Review the import again.');
+                }
+                // the amount must still be what the preview saw (cross-multiplied: no division, no rounding)
+                $denom = (int) $split->quantity_denom;
+                if ((int) $split->quantity_num * $scaleDenom !== $c['amount'] * $denom) {
+                    throw new ConflictDetected('A transaction you were going to mark cleared was changed. Review the import again.');
+                }
+                if ($split->reconcile_state === 'n') {
+                    $db->table('splits')->where('guid', $c['split'])->update(['reconcile_state' => 'c', 'reconcile_date' => $now]);
+                    $cleared++;
+                }
+                $this->setSlot($db, $c['split'], 'online_id', $c['id']);
+            }
+
+            return ['added' => $added, 'cleared' => $cleared, 'skipped' => count($rows) - $added - $cleared];
+        });
+    }
+
     /** Toggle between not-cleared (n) and cleared (c). Reconciled (y) is left to GnuCash. */
     public function setCleared(string $splitGuid, bool $cleared): void
     {
@@ -378,8 +499,14 @@ class TransactionWriter
 
     private function insertSplit(Connection $db, string $txGuid, string $accountGuid, string $memo, int $num, int $denom): void
     {
+        $this->insertSplitReturning($db, $txGuid, $accountGuid, $memo, $num, $denom);
+    }
+
+    private function insertSplitReturning(Connection $db, string $txGuid, string $accountGuid, string $memo, int $num, int $denom): string
+    {
+        $guid = self::guid();
         $db->table('splits')->insert([
-            'guid' => self::guid(),
+            'guid' => $guid,
             'tx_guid' => $txGuid,
             'account_guid' => $accountGuid,
             'memo' => $memo,
@@ -390,6 +517,8 @@ class TransactionWriter
             'quantity_num' => $num, 'quantity_denom' => $denom,
             'lot_guid' => null,
         ]);
+
+        return $guid;
     }
 
     /** Upsert a slot the way GnuCash lays it out. */

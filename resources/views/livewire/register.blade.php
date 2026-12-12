@@ -17,6 +17,7 @@
                 <a class="btn-link" href="{{ route('accounts.manage', ['new' => $account->guid]) }}" title="Add an account under {{ $account->fullname }}">＋ Sub-account</a>
             @endif
             @if ($writable && ! $account->placeholder)
+                <a class="btn-link" href="{{ route('import') }}" title="Import transactions from a bank or payment-processor CSV file">⇪ Import CSV</a>
                 <button type="button" class="primary" x-data @click="$wire.startNew(new Date().toLocaleDateString('en-CA'))">＋ New transaction</button>
                 <button type="button" x-data @click="$wire.startNewSplit(new Date().toLocaleDateString('en-CA'))" title="A transaction spread over three or more accounts">＋ New split transaction</button>
             @endif
@@ -31,6 +32,7 @@
         </div>
     </header>
 
+    @if (session('import_notice'))<div class="banner ok" role="status">{{ session('import_notice') }}</div>@endif
     @if (session('receipt_notice'))<div class="banner ok" role="status">{{ session('receipt_notice') }}</div>@endif
     @if ($tooLarge = \App\Http\Controllers\ReceiptUploadController::problemFromQuery())<div class="banner err" role="alert">{{ $tooLarge }}</div>@endif
     @if (session('receipt_error'))<div class="banner err" role="alert">{{ session('receipt_error') }}</div>@endif

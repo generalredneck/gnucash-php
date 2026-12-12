@@ -201,3 +201,22 @@ td.rcpt .icon { opacity: .55; } td.rcpt:hover .icon, td.rcpt .icon:focus { opaci
 .acct-row-actions button:hover { background: #f3f5f7; }
 .chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #eceff3; color: #4a5160; margin-right: 4px; }
 .acct-grid .lbl { white-space: nowrap; }
+
+/* CSV import */
+.import-page .imp-scroll { overflow-x: auto; margin: 10px 0; }
+.import-page .imp-preview th select { width: 100%; min-width: 120px; }
+.import-page .imp-preview td { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.import-page .imp-opts { margin: 10px 0; }
+.import-page .inline { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.import-page .imp-summary { margin-bottom: 12px; }
+.import-page .imp-filters { display: flex; gap: 14px; margin: 8px 0; flex-wrap: wrap; }
+.import-page .imp-filters .on { font-weight: 700; text-decoration: underline; }
+.import-page .imp-bulk, .import-page .imp-save { display: flex; gap: 8px; margin: 8px 0; }
+.import-page .imp-bulk input, .import-page .imp-save input { flex: 1; max-width: 420px; }
+.import-page .imp-table td { vertical-align: top; }
+.import-page .imp-table input[type=text] { width: 100%; min-width: 200px; }
+.import-page .imp-table tr.imp-skip td { opacity: .6; }
+.import-page .imp-table tr.imp-err td { background: #fdf0ee; }
+.import-page .imp-foot { margin-top: 16px; }
+.import-page .imp-table td:nth-child(5) { min-width: 300px; }
+.import-page .imp-table td:nth-child(3) { min-width: 220px; }

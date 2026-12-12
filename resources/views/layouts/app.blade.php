@@ -22,6 +22,7 @@
  <nav class="topnav" aria-label="Sections">
             <a href="{{ route('overview') }}" @class(['on' => request()->routeIs('overview')])>Overview</a>
             <a href="{{ route('accounts.manage') }}" @class(['on' => request()->routeIs('accounts.manage')])>Accounts</a>
+            <a href="{{ route('import') }}" @class(['on' => request()->routeIs('import*')])>Import</a>
             <a href="{{ route('health') }}" @class(['on' => request()->routeIs('health')])>Health</a>
             <a href="{{ route('reports.income-statement') }}" @class(['on' => request()->routeIs('reports.*')])>Reports</a>
         </nav>

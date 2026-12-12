@@ -50,6 +50,38 @@ $in = fn (array $o) => array_merge(['num' => '', 'memo' => '', 'debit' => '', 'c
 $ln = fn (string $account, string $debit = '', string $credit = '', string $memo = '', ?string $guid = null) => ['guid' => $guid, 'account' => $account, 'memo' => $memo, 'debit' => $debit, 'credit' => $credit];
 $splitGuid = fn (string $tx, string $leafName) => $pdo->query("select s.guid from splits s join accounts a on a.guid=s.account_guid where s.tx_guid='$tx' and a.name='$leafName'")->fetchColumn();
 
+/**
+ * Imports a small CSV through the real planner + importRows(): every "add" line is categorised from $categories (by
+ * description), every "clear" line marks its existing transaction. Returns what the verifier needs to know.
+ *
+ * @param  array<string,string>  $categories
+ * @return array{adds: list<string>, cleared: list<string>, ids: list<string>}
+ */
+$importCsv = function (string $csv, string $accountGuid, array $categories) use ($w) {
+    $plan = app(App\Gnucash\Import\ImportPlanner::class)->plan($csv, App\Gnucash\Import\ImportMapping::fromArray(
+        ['roles' => ['date', 'description', 'amount'], 'skipTop' => 1, 'dateFormat' => 'ymd']), $accountGuid);
+    $send = [];
+    $adds = $cleared = $ids = [];
+    foreach ($plan['rows'] as $r) {
+        if ($r['action'] === 'skip') {
+            continue;
+        }
+        $r['category'] = $categories[$r['payee']] ?? $r['category'];
+        $r['split'] = $r['action'] === 'clear' ? $r['match']['split'] : null;
+        $r['action'] === 'add' ? $adds[] = $r['payee'] : $cleared[] = $r['match']['split'];
+        $ids[] = $r['id'];
+        $send[] = $r;
+    }
+    $result = $w->importRows($accountGuid, $send);
+    // importing the same rows again must change nothing
+    $again = $w->importRows($accountGuid, $send);
+    if ($again['added'] !== 0 || $again['cleared'] !== 0) {
+        throw new RuntimeException('re-import was not idempotent: '.json_encode($again));
+    }
+
+    return ['adds' => $adds, 'cleared' => $cleared, 'ids' => $ids, 'result' => $result];
+};
+
 if ($mode === 'fixture') {
     $checking = $byName('Assets:Current Assets:Checking');
     $cash = $byName('Assets:Current Assets:Cash');
@@ -82,6 +114,11 @@ if ($mode === 'fixture') {
     $r2b = $w->attachReceipt($t2, $upload('png'));
     $r3 = $w->attachReceipt($t3, $upload('jpg'));
 
+    // CSV import. Hand-computed effect: Checking -4.50 +12.25; Food +4.50; Sales -12.25; and the existing
+    // "Pay card" Checking split (-42.17, 2026-01-09) is matched by the third line and marked cleared.
+    $imp = $importCsv("Date,Description,Amount\n2026-02-20,Imported coffee,-4.50\n2026-02-21,Imported refund,12.25\n2026-01-09,Pay card,-42.17\n",
+        $checking, ['Imported coffee' => 'Expenses:Food', 'Imported refund' => 'Income:Sales']);
+
     // Accounts, done last so the transactions above were written under the old names. Hand-computed effect:
     //  Vehicles (placeholder) > Tires: +33.00 from Checking;  Assets:Savings (BANK): +200.00 from Checking
     //  Expenses:Food renamed to Dining; "Temp name" (INCOME) renamed to "Final name"; "Old stuff" stays hidden.
@@ -97,7 +134,7 @@ if ($mode === 'fixture') {
     $aw->update($food, $aw->fingerprint($food), ['name' => 'Dining', 'code' => '', 'description' => 'Eating out', 'hidden' => false, 'placeholder' => false]);
     $aw->update($tmp, $aw->fingerprint($tmp), ['name' => 'Final name', 'code' => '9', 'description' => 'renamed', 'hidden' => false, 'placeholder' => false]);
 
-    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
+    file_put_contents($out, json_encode(['import' => $imp, 't1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
         'receipts' => ['t1' => $r1, 't2a' => $r2a, 't2b' => $r2b, 't3' => $r3],
         'accounts' => ['vehicles' => $vehicles, 'tires' => $tires, 'savings' => $savings, 'old' => $old, 'final' => $tmp, 'food' => $food]]));
 } else {
@@ -122,11 +159,23 @@ if ($mode === 'fixture') {
         $ln($exp->fullname, '10.00', '', 'extra'),
     ]]);
     $r4 = $w->attachReceipt($t4, $upload('pdf'));
+    // CSV import: two new lines, plus one line copied from an existing not-yet-cleared transaction (which must be matched).
+    $cand = $pdo->query("select t.description, substr(t.post_date,1,10) d, s.quantity_num n, s.guid g from splits s join transactions t on t.guid=s.tx_guid
+        where s.account_guid='{$bank->guid}' and s.reconcile_state='n' and s.quantity_denom=100 and s.quantity_num != 0 and t.description != '' and t.description not like 'Verify%' and t.description not like '%,%' and t.description not like '%\"%'
+        and (select count(*) from splits x where x.tx_guid=t.guid)=2 order by t.post_date desc limit 1")->fetch(PDO::FETCH_ASSOC);
+    $csv = "Date,Description,Amount\n2026-12-17,Verify import one,-7.77\n2026-12-18,Verify import two,3.33\n";
+    if ($cand) {
+        $csv .= $cand['d'].','.$cand['description'].','.number_format($cand['n'] / 100, 2, '.', '')."\n";
+    }
+    $imp = $importCsv($csv, $bank->guid, ['Verify import one' => $exp->fullname, 'Verify import two' => $exp2->fullname]);
+    if ($cand && $imp['cleared'] !== [$cand['g']]) {
+        throw new RuntimeException('the copied line was not matched to its own transaction: '.json_encode($imp['cleared']));
+    }
     // Accounts: a placeholder group, a child (then edited), and a hidden top-level bank account.
     $g = $aw->create(['parent' => '', 'type' => 'EXPENSE', 'name' => 'Verify group', 'code' => '', 'description' => 'group', 'placeholder' => true, 'hidden' => false]);
     $gc = $aw->create(['parent' => $g, 'type' => 'EXPENSE', 'name' => 'Verify child', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => false]);
     $gh = $aw->create(['parent' => '', 'type' => 'BANK', 'name' => 'Verify hidden', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => true]);
     $aw->update($gc, $aw->fingerprint($gc), ['name' => 'Verify child 2', 'code' => '42', 'description' => 'edited', 'hidden' => false, 'placeholder' => false]);
-    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4, 'accounts' => ['group' => $g, 'child' => $gc, 'hidden' => $gh]]));
+    file_put_contents($out, json_encode(['import' => $imp, 'bank' => $bank->guid, 't1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4, 'accounts' => ['group' => $g, 'child' => $gc, 'hidden' => $gh]]));
 }
 echo "scenario ok ($mode)\n";

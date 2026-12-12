@@ -3,7 +3,7 @@
 A web ledger for GnuCash books stored in **SQLite** (File → Save As → sqlite3 in GnuCash).
 Laravel 12, PHP 8.4, run entirely in Docker. XML books are not supported: convert a *copy*.
 
-## Status: Phases 0-3 complete, plus the split editor, receipt attach and the account editor
+## Status: Phases 0-3 complete, plus the split editor, receipt attach, the account editor and CSV import
 
 Phase 3 adds the report and health pages below (read-only). Phase 2 (editing) adds:
 
@@ -73,6 +73,24 @@ A change of the server command in `compose.yaml` needs `docker compose up -d --f
 
 **Do not** run desktop GnuCash on the same book while editing here; GnuCash caches the book and
 would not see (or could overwrite) changes made by this app.
+
+### CSV import
+
+**Import** in the top bar (or **⇪ Import CSV** on a register) follows GnuCash's own import assistant, in the same order:
+
+1. **Select a file.** Only the file is asked for here.
+2. **Layout page.** Pick the **Settings** (saved layouts, "No Settings" to start fresh) and the **Account** the lines go into, then say how the file is laid out: separator, lines to skip at the top and bottom, date format, decimal mark, and what each column is (Date, Description, Amount, Amount (negated), Deposit, Withdrawal, Number, Memo, Transaction ID, Other account, Balance, Notes, or Ignore). Several amount columns are added together; negated and Withdrawal columns are subtracted. With no saved settings the page guesses from the header words and the shape of the cells. Choosing a saved setting also fills in its account.
+3. **Review.** Every line is shown with what will happen to it, and you can change any of it before anything is written:
+   - **New**: will be added. The category (the other account) is suggested from how similar lines were filed before (the account's own history plus what GnuCash learned in its `import-map-bayes` entries, with the direction of the money counting a little); you can overtype it, or fill every empty one at once.
+   - **Already in book**: same amount, a few days either way (`GNUCASH_IMPORT_MATCH_DAYS`, default 4) and a similar description. The default is to leave it, or to mark the existing transaction cleared if it is not yet. One existing transaction matches at most one line.
+   - **Possible duplicate**: same amount and date window but a different description. Added by default, flagged so you can choose "Mark cleared" instead.
+   - **Imported before**: the line's id (`online_id`) is already on a split in the account, so a second import of the same file, or of an overlapping one, does not double up.
+   - **Problem** / **Nothing to import**: unreadable dates or amounts, headings, summary lines. These are never imported.
+4. **Import** backs the book up, then writes every chosen line in one all-or-nothing change. The lines come out as ordinary two-split transactions (`date-posted` slot, post date `10:59:00`, `online_id` slot on the imported-into split); matched lines get the cleared flag and the same id. Reconciled splits are never changed, and anything edited since the preview aborts the import with a message. The result is shown on the account's register.
+
+**Saved settings.** *Save settings* stores the layout (and the account) under a name in `storage/app/private/import/presets.json`, outside the book. To bring in the ones you made in GnuCash, upload its state file for the book on the Import page: `<book name>.gnucash.gcm` in `~/.local/share/gnucash/books/` (Flatpak: `~/.var/app/org.gnucash.GnuCash/data/gnucash/books/`). Only the `Import csv,transaction - <name>` groups are read; nothing else in the file is kept. Settings using fixed-width columns or multi-split mode are skipped, with the reason. GnuCash's date-format menu (y-m-d, d-m-y, m-d-y) and its "lines to skip" (blank lines count) are honoured exactly.
+
+**Limits.** Two-split transactions only (this account against one other); no multi-split or stock/multi-currency import; encodings UTF-8, UTF-16 and Windows-1252; 5 MB and 2,000 lines per file (`GNUCASH_IMPORT_MAX_KB`, `GNUCASH_IMPORT_MAX_ROWS`). The `online_id` slot is a string slot on the split, the same layout as GnuCash's other string slots, but GnuCash's own CSV importer does not write one, so there is no GnuCash-written example to compare it with. Uploaded files are kept for a day under `storage/app/private/import/files/` and then deleted.
 
 ### Phase 3: reports and health (read-only)
 

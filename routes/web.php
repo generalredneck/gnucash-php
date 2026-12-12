@@ -1,11 +1,13 @@
 <?php
 
 use App\Http\Controllers\HealthController;
+use App\Http\Controllers\ImportController;
 use App\Http\Controllers\OverviewController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReceiptUploadController;
 use App\Http\Controllers\ReportController;
 use App\Livewire\AccountManager;
+use App\Livewire\ImportWizard;
 use App\Livewire\Register;
 use Illuminate\Support\Facades\Route;
 
@@ -21,3 +23,9 @@ Route::get('/reports/balance-sheet', [ReportController::class, 'balanceSheet'])-
 
 Route::post('/transactions/{tx}/receipt', [ReceiptUploadController::class, 'store'])->where('tx', '[0-9a-f]{32}')->name('receipts.store');
 Route::delete('/transactions/{tx}/receipt', [ReceiptUploadController::class, 'destroy'])->where('tx', '[0-9a-f]{32}')->name('receipts.destroy');
+
+Route::get('/import', [ImportController::class, 'index'])->name('import');
+Route::post('/import/file', [ImportController::class, 'upload'])->name('import.upload');
+Route::post('/import/presets', [ImportController::class, 'importPresets'])->name('import.presets');
+Route::post('/import/presets/delete', [ImportController::class, 'deletePreset'])->name('import.presets.delete');
+Route::get('/import/{token}', ImportWizard::class)->where('token', '[0-9a-f]{32}')->name('import.show');

@@ -5,6 +5,13 @@ return [
     'db_path' => env('GNUCASH_DB_PATH', storage_path('gnucash/book.gnucash')),
 
     // Directory holding receipt attachments referenced by the "assoc_uri" slot.
+    // CSV import: uploaded files and saved settings live here (never in the book, never committed).
+    'import_dir' => env('GNUCASH_IMPORT_DIR', storage_path('app/private/import')),
+    'import_max_kb' => (int) env('GNUCASH_IMPORT_MAX_KB', 5120),
+    'import_max_rows' => (int) env('GNUCASH_IMPORT_MAX_ROWS', 2000),
+    // How many days a bank may post a transaction before or after the date you recorded it, when matching.
+    'import_match_days' => (int) env('GNUCASH_IMPORT_MATCH_DAYS', 4),
+
     'receipts_path' => env('GNUCASH_RECEIPTS_PATH', storage_path('gnucash/receipts')),
 
     // Master switch for every write. Set GNUCASH_WRITABLE=false to make the app strictly read-only.

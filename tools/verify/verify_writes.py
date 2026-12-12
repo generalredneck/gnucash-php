@@ -42,14 +42,15 @@ if mode == "fixture":
     #  t3 "Big shop" (3 splits): Checking -100.00, Food +60.00, Supplies +40.00
     #  "Costco" (existing 3-split) edited: Checking -75.25 -> -90.00 (-14.75), new Cash line +14.75
     for k, d in {
-        "Assets:Current Assets:Checking": Decimal("-27.50") - Decimal("19.99") - Decimal("100.00") - Decimal("14.75") - Decimal("33.00") - Decimal("200.00"),
-        FOOD: Decimal("27.50") + Decimal("60.00"),
+        #  CSV import: "Imported coffee" Checking -4.50 / Food +4.50;  "Imported refund" Checking +12.25 / Sales -12.25
+        "Assets:Current Assets:Checking": Decimal("-4.50") + Decimal("12.25") + Decimal("-27.50") - Decimal("19.99") - Decimal("100.00") - Decimal("14.75") - Decimal("33.00") - Decimal("200.00"),
+        FOOD: Decimal("27.50") + Decimal("60.00") + Decimal("4.50"),
         #  t5 Tire shop: Checking -33.00 -> Vehicles:Tires +33.00;  t6 To savings: Checking -200.00 -> Assets:Savings +200.00
         "Vehicles:Tires": Decimal("33.00"),
         "Assets:Savings": Decimal("200.00"),
         "Expenses:Supplies": Decimal("40.00"),
         "Assets:Current Assets:Cash": Decimal("80.00") + Decimal("14.75"),
-        "Income:Sales": Decimal("-80.00"),
+        "Income:Sales": Decimal("-80.00") - Decimal("12.25"),
         "Imbalance-USD": Decimal("19.99"),
     }.items():
         expected[k] += d
@@ -58,7 +59,7 @@ if mode == "fixture":
         for a in b.accounts:
             got = a.get_balance(recurse=False, natural_sign=False)
             check(got == expected[a.fullname], f"balance {a.fullname}: piecash={got} expected={expected[a.fullname]}")
-        check(len(b.transactions) == golden["transaction_count"] + 5 - 1, f"transaction count {len(b.transactions)}")
+        check(len(b.transactions) == golden["transaction_count"] + 7 - 1, f"transaction count {len(b.transactions)}")
         for t in b.transactions:
             check(sum(s.value for s in t.splits) == 0, f"unbalanced tx {t.description}")
             check(len(t.splits) >= 2, f"short tx {t.description}")
@@ -92,6 +93,24 @@ if mode == "fixture":
             }, "edited Costco lines")
             check(all(s.quantity == s.value for s in costco.splits), "Costco value != quantity")
         check("Costco" not in by, "old Costco description still present")
+
+        # CSV import, as piecash reads it
+        chk = "Assets:Current Assets:Checking"
+        coffee, refund = by.get("Imported coffee"), by.get("Imported refund")
+        check(coffee is not None and {s.account.fullname: s.value for s in coffee.splits} == {chk: Decimal("-4.50"), FOOD: Decimal("4.50")}, "Imported coffee lines")
+        check(refund is not None and {s.account.fullname: s.value for s in refund.splits} == {chk: Decimal("12.25"), "Income:Sales": Decimal("-12.25")}, "Imported refund lines")
+        check(coffee is not None and coffee.post_date.isoformat() == "2026-02-20" and refund.post_date.isoformat() == "2026-02-21", "imported dates")
+        imp_ids = set(meta["import"]["ids"])
+        seen = set()
+        for t in (coffee, refund, by["Pay card"]):
+            sp = [s for s in t.splits if s.account.fullname == chk][0]
+            try:
+                seen.add(sp["online_id"].value)
+            except KeyError:
+                problems.append(f"{t.description}: no online_id slot on its Checking split")
+        check(seen == imp_ids, f"online ids as piecash reads them: {sorted(seen)} vs {sorted(imp_ids)}")
+        pay_chk = [s for s in by["Pay card"].splits if s.account.fullname == chk][0]
+        check(pay_chk.reconcile_state == "c" and pay_chk.value == Decimal("-42.17"), f"matched Pay card split: {pay_chk.reconcile_state} {pay_chk.value}")
 
         # accounts, as piecash reads them (it checks the placeholder column against the slot as it loads)
         accs = {a.fullname: a for a in b.accounts}
@@ -132,6 +151,11 @@ if mode == "fixture":
         for key, sig in (("t1", b"\x89PNG"), ("t2a", b"%PDF-"), ("t2b", b"\x89PNG"), ("t3", b"\xff\xd8\xff")):
             check(open(f"/v/receipts/{rc[key]}", "rb").read(8).startswith(sig), f"{rc[key]} content does not match its extension")
         check(all(re.fullmatch(r"\d{8}-[a-z0-9-]+\.(pdf|png|jpg)", n) for n in on_disk), f"unexpected file names {sorted(on_disk)}")
+    # online_id: one per imported line, on the split of the account that was imported into, nothing else carries one
+    got = {r[0] for r in c.execute("select string_val from slots where name='online_id'")}
+    check(got == set(meta["import"]["ids"]), f"online_id slots: {sorted(got)}")
+    check(c.execute("select count(*) from slots o left join splits s on s.guid=o.obj_guid where o.name='online_id' and s.guid is null").fetchone()[0] == 0, "online_id slot not on a split")
+    check(c.execute("select count(*) from (select obj_guid from slots where name='online_id' group by obj_guid having count(*)>1)").fetchone()[0] == 0, "two online_id slots on one split")
     # one assoc_uri slot per transaction, none dangling
     check(c.execute("select count(*) from (select obj_guid from slots where name='assoc_uri' group by obj_guid having count(*)>1)").fetchone()[0] == 0, "more than one assoc_uri on a transaction")
     # the edited Costco transaction kept the identity of the splits that survived the edit
@@ -163,7 +187,7 @@ else:  # real: storage-type conformance against rows GnuCash wrote
         return out
 
     new_tx = [g for (g,) in c.execute("select guid from transactions") if g not in old_tx]
-    check(len(new_tx) == 3, f"expected 3 surviving new transactions, found {len(new_tx)}")
+    check(len(new_tx) == 5, f"expected 5 surviving new transactions (3 written by hand, 2 imported), found {len(new_tx)}")
     check(c.execute("select count(*) from splits where tx_guid=?", (meta["t4"],)).fetchone()[0] == 4, "edited split transaction should have 4 splits")
     check(c.execute("select count(*) from transactions where guid=? and post_date='2026-12-16 10:59:00' and num='9'", (meta["t4"],)).fetchone()[0] == 1, "edited split transaction header")
     check(c.execute("select string_val from slots where obj_guid=? and name='assoc_uri'", (meta["t4"],)).fetchone() == (meta["receipt"],), "receipt link on the split transaction")
@@ -178,6 +202,16 @@ else:  # real: storage-type conformance against rows GnuCash wrote
         for col, ts in php.items():
             check(ts <= gnucash[col], f"{table}.{col}: PHP wrote {sorted(ts)}, GnuCash wrote {sorted(gnucash[col])}")
 
+    # online_id is a string slot on a split, like GnuCash's own string slots (it has written none in this book, so compare with assoc_uri)
+    ref = types(p, "slots", "where name='assoc_uri'")
+    mine = types(c, "slots", "where name='online_id'")
+    for col, ts in mine.items():
+        check(ts <= ref[col], f"slots[online_id].{col}: PHP {sorted(ts)} vs GnuCash string slot {sorted(ref[col])}")
+    for g, st, rd in c.execute("select s.guid, s.reconcile_state, s.reconcile_date from splits s join slots o on o.obj_guid=s.guid and o.name='online_id'"):
+        check(st in ("c", "y", "n"), f"state {st}")
+    for sg in meta["import"]["cleared"]:
+        check(c.execute("select reconcile_state from splits where guid=?", (sg,)).fetchone()[0] == "c", f"matched split {sg} not cleared")
+        check(p.execute("select reconcile_state from splits where guid=?", (sg,)).fetchone()[0] == "n", f"matched split {sg} was not 'n' before")
     for name in ("date-posted", "assoc_uri"):
         gnucash = types(p, "slots", "where name=?", (name,))
         php = types(c, "slots", f"where name=? and obj_guid in ({marks})", (name, *new_tx))

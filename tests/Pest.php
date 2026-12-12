@@ -114,3 +114,107 @@ function sqlite(string $path): PDO
 
     return $pdo;
 }
+
+// ---- CSV import test helpers (shared by the Import*Test files) ----
+
+use App\Gnucash\Import\ImportMapping;
+use App\Gnucash\Import\ImportPlanner;
+
+const IMP_CHECKING = 'Assets:Current Assets:Checking';
+
+function impMapping(array $over = []): ImportMapping
+{
+    return ImportMapping::fromArray($over + ['roles' => ['date', 'description', 'amount'], 'skipTop' => 1, 'dateFormat' => 'ymd']);
+}
+
+function impPlan(string $csv, ?ImportMapping $m = null, string $account = IMP_CHECKING): array
+{
+    return app(ImportPlanner::class)->plan($csv, $m ?? impMapping(), accountGuid($account));
+}
+
+/** @return array<string,array<string,mixed>> plan rows keyed by their description (descriptions in these tests are unique) */
+function impByPayee(array $plan): array
+{
+    return collect($plan['rows'])->keyBy('payee')->all();
+}
+
+const IMP_CSV = <<<'CSV'
+Date,Description,Amount
+2026-01-05,DEPOSIT CASH,300.00
+2026-01-10,PAY CARD ONLINE,-42.17
+2026-01-20,COSTCO WHOLESALE,-75.25
+2026-01-21,New Vendor,-10.00
+2026-01-21,New Vendor,-10.00
+2026-01-22,Weird,abc
+2026-01-23,No amount here,
+,Total,
+2026-01-12,Something else,19.99
+CSV;
+
+/** A GnuCash per-book state file, as GnuCash writes it (synthetic: no real accounts or ids). */
+function gcmSample(): string
+{
+    return <<<'GCM'
+[Window State]
+width=1200
+height=800
+
+[Import csv,transaction - Bank Checking]
+Name=Bank Checking
+SkipStartLines=7
+SkipEndLines=2
+SkipAltLines=false
+CsvFormat=true
+Separators=\t
+DateFormat=2
+CurrencyFormat=0
+Encoding=UTF-8
+MultiSplit=false
+BaseAccountGuid=11111111111111111111111111111111
+BaseAccount=Assets:Checking
+ColumnTypes=Date;Description;Amount;None;
+
+[Import csv,transaction - Card]
+Name=Card
+SkipStartLines=4
+SkipEndLines=0
+SkipAltLines=false
+CsvFormat=true
+Separators=,
+DateFormat=0
+CurrencyFormat=0
+Encoding=UTF-8
+MultiSplit=false
+BaseAccountGuid=22222222222222222222222222222222
+BaseAccount=Liabilities:Card
+ColumnTypes=None;None;Date;None;None;Description;Amount (Negated);Void Reason;
+
+[Import csv,transaction - Euro Bank]
+Name=Euro Bank
+SkipStartLines=1
+CsvFormat=true
+Separators=;
+DateFormat=1
+CurrencyFormat=2
+Encoding=windows-1252
+MultiSplit=false
+ColumnTypes=Date;Description;Withdrawal;Deposit;Balance;Transaction ID;Memo;Number;Notes;Transfer Account
+
+[Import csv,transaction - Splits]
+Name=Splits
+CsvFormat=true
+MultiSplit=true
+ColumnTypes=Date;Description
+
+[Import csv,transaction - Fixed]
+Name=Fixed
+CsvFormat=false
+ColumnTypes=Date
+
+[Register 11111111111111111111111111111111]
+date_width=120
+
+[dialogs/import/generic_matcher/account_matcher]
+foo=bar
+GCM;
+}
