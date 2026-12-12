@@ -3,7 +3,7 @@
 A web ledger for GnuCash books stored in **SQLite** (File → Save As → sqlite3 in GnuCash).
 Laravel 12, PHP 8.4, run entirely in Docker. XML books are not supported: convert a *copy*.
 
-## Status: Phases 0-3 complete, plus the split editor and receipt attach
+## Status: Phases 0-3 complete, plus the split editor, receipt attach and the account editor
 
 Phase 3 adds the report and health pages below (read-only). Phase 2 (editing) adds:
 
@@ -32,6 +32,22 @@ docker compose run --rm app php artisan gnucash:unlock --host=<host> --pid=<pid>
 - Every account must use the same currency and decimal scale. Blank lines are ignored; at least two are needed; at most 100.
 - Editing keeps each surviving split's identity (cleared state, action, notes); removed splits are deleted, new lines are added.
 - A transaction with a reconciled (`y`) split, or one whose value differs from its quantity (multi-currency, stock), is refused with a reason.
+
+### Accounts (add / rename / hide)
+
+**Accounts** in the top bar lists the whole tree; every register also has `✎ Account` and `＋ Sub-account` links. Saving reloads the page so the sidebar shows the change.
+
+| | |
+|---|---|
+| New account | parent (or top level), type, name, optional code and description, placeholder and hidden flags |
+| Types | Asset, Bank, Cash, Receivable, Credit card, Liability, Payable, Equity, Income, Expense. The type menu narrows to what GnuCash allows under the chosen parent (an expense goes under an expense, a bank under an asset, and so on); any type may sit at the top level |
+| Currency | inherited from the parent; a top-level account takes the book's own currency. Stock, fund and trading accounts stay in GnuCash |
+| Names | no `:` (it separates parent from child); no two siblings may share a name, ignoring case, because transactions pick their category by full name |
+| Edit | name, code, description, hidden, placeholder. A placeholder cannot hold transactions, so an account that has any cannot be made one |
+| **Not here** | moving an account, changing its type or currency, and deleting. Each changes every report or has to decide what happens to the transactions, so they stay in GnuCash |
+| Storage | like GnuCash's own rows: `''` not NULL, `commodity_scu` = the currency's fraction (100), and the placeholder/hidden flags written as **both** the column and a `placeholder`/`hidden` slot `true` (the slot is removed when the flag is cleared). Same lock, backup and all-or-nothing rules as every write; the name, parent and placeholder checks are repeated under the lock |
+
+Your book's `import-map-bayes/…` slots on accounts are GnuCash's learned CSV/OFX category suggestions. They are left untouched.
 
 ### Receipts (attach / replace / remove)
 
@@ -105,10 +121,11 @@ To use a book elsewhere without copying it, set `GNUCASH_BOOK_HOST` (a directory
 Unit tests prove the code does what we think; these prove GnuCash-compatible output, on **copies**:
 
 ```sh
-tools/verify/run.sh          # fixture book: piecash opens the PHP-written result (including split transactions and receipt
-                             # links); balances match hand-computed deltas
+tools/verify/run.sh          # fixture book: piecash opens the PHP-written result (including split transactions, receipt
+                             # links and new/renamed/hidden accounts); balances match hand-computed deltas
 tools/verify/run.sh --real   # copy of your real book: every column of every written row has the same storage
-                             # type as rows GnuCash itself wrote (NULL vs '' vs int vs text), old rows untouched
+                             # type as rows GnuCash itself wrote (NULL vs '' vs int vs text), old rows untouched; account flag slots are
+                             # row-for-row identical to GnuCash's placeholder slots
 ```
 
 ## How the tests work

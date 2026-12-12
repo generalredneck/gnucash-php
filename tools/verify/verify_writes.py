@@ -31,6 +31,10 @@ if mode == "fixture":
 
     golden = json.load(open("/fixtures/small.golden.json"))
     expected = {a["fullname"]: Decimal(a["balance_raw"]) for a in golden["accounts"]}
+    FOOD = "Expenses:Dining"                      # the scenario renames Expenses:Food at the very end
+    expected[FOOD] = expected.pop("Expenses:Food")
+    for new in ("Vehicles", "Vehicles:Tires", "Assets:Savings", "Expenses:Old stuff", "Final name"):
+        expected[new] = Decimal("0")
     # Hand-computed effect of the scenario (independent of the PHP code):
     #  t1 Hardware: Checking -25.00 -> edited to -27.50, category Supplies -> Food
     #  t2 Farmers market: Cash +80.00, Sales -80.00
@@ -38,8 +42,11 @@ if mode == "fixture":
     #  t3 "Big shop" (3 splits): Checking -100.00, Food +60.00, Supplies +40.00
     #  "Costco" (existing 3-split) edited: Checking -75.25 -> -90.00 (-14.75), new Cash line +14.75
     for k, d in {
-        "Assets:Current Assets:Checking": Decimal("-27.50") - Decimal("19.99") - Decimal("100.00") - Decimal("14.75"),
-        "Expenses:Food": Decimal("27.50") + Decimal("60.00"),
+        "Assets:Current Assets:Checking": Decimal("-27.50") - Decimal("19.99") - Decimal("100.00") - Decimal("14.75") - Decimal("33.00") - Decimal("200.00"),
+        FOOD: Decimal("27.50") + Decimal("60.00"),
+        #  t5 Tire shop: Checking -33.00 -> Vehicles:Tires +33.00;  t6 To savings: Checking -200.00 -> Assets:Savings +200.00
+        "Vehicles:Tires": Decimal("33.00"),
+        "Assets:Savings": Decimal("200.00"),
         "Expenses:Supplies": Decimal("40.00"),
         "Assets:Current Assets:Cash": Decimal("80.00") + Decimal("14.75"),
         "Income:Sales": Decimal("-80.00"),
@@ -51,7 +58,7 @@ if mode == "fixture":
         for a in b.accounts:
             got = a.get_balance(recurse=False, natural_sign=False)
             check(got == expected[a.fullname], f"balance {a.fullname}: piecash={got} expected={expected[a.fullname]}")
-        check(len(b.transactions) == golden["transaction_count"] + 3 - 1, f"transaction count {len(b.transactions)}")
+        check(len(b.transactions) == golden["transaction_count"] + 5 - 1, f"transaction count {len(b.transactions)}")
         for t in b.transactions:
             check(sum(s.value for s in t.splits) == 0, f"unbalanced tx {t.description}")
             check(len(t.splits) >= 2, f"short tx {t.description}")
@@ -59,7 +66,7 @@ if mode == "fixture":
         check("Mystery deposit" not in by, "deleted transaction still present")
         h = by["Hardware"]
         check(h.post_date.isoformat() == "2026-02-05", f"edited date: {h.post_date}")
-        check({s.account.fullname for s in h.splits} == {"Assets:Current Assets:Checking", "Expenses:Food"}, "edited category")
+        check({s.account.fullname for s in h.splits} == {"Assets:Current Assets:Checking", FOOD}, "edited category")
         f = by["Farmers market"]
         check(f.num == "12", "num")
         cash = [s for s in f.splits if s.account.fullname.endswith("Cash")][0]
@@ -71,7 +78,7 @@ if mode == "fixture":
         check(len(big.splits) == 3, f"Big shop splits: {len(big.splits)}")
         check({s.account.fullname: (s.value, s.memo) for s in big.splits} == {
             "Assets:Current Assets:Checking": (Decimal("-100.00"), "card"),
-            "Expenses:Food": (Decimal("60.00"), "groceries"),
+            FOOD: (Decimal("60.00"), "groceries"),
             "Expenses:Supplies": (Decimal("40.00"), ""),
         }, "Big shop lines")
         check(big.post_date.isoformat() == "2026-02-10", "Big shop date")
@@ -80,11 +87,32 @@ if mode == "fixture":
         check(costco is not None, "edited Costco transaction missing")
         if costco is not None:
             check({s.account.fullname: s.value for s in costco.splits} == {
-                "Assets:Current Assets:Checking": Decimal("-90.00"), "Expenses:Food": Decimal("60.00"),
+                "Assets:Current Assets:Checking": Decimal("-90.00"), FOOD: Decimal("60.00"),
                 "Expenses:Supplies": Decimal("15.25"), "Assets:Current Assets:Cash": Decimal("14.75"),
             }, "edited Costco lines")
             check(all(s.quantity == s.value for s in costco.splits), "Costco value != quantity")
         check("Costco" not in by, "old Costco description still present")
+
+        # accounts, as piecash reads them (it checks the placeholder column against the slot as it loads)
+        accs = {a.fullname: a for a in b.accounts}
+        check(len(b.accounts) == len(golden["accounts"]) + 5, f"account count {len(b.accounts)}")
+        v = accs.get("Vehicles")
+        check(v is not None and v.type == "EXPENSE" and bool(v.placeholder) and v.description == "Everything on wheels" and v.parent.type == "ROOT",
+              f"Vehicles: {v and (v.type, v.placeholder, v.description)}")
+        t = accs.get("Vehicles:Tires")
+        check(t is not None and t.type == "EXPENSE" and t.code == "5100" and not t.placeholder and t.parent.fullname == "Vehicles" and t.commodity.mnemonic == "USD",
+              f"Tires: {t and (t.type, t.code, t.commodity.mnemonic)}")
+        sv = accs.get("Assets:Savings")
+        check(sv is not None and sv.type == "BANK" and sv.description == "Emergency fund" and sv.parent.fullname == "Assets" and sv.commodity.mnemonic == "USD",
+              f"Savings: {sv and (sv.type, sv.description)}")
+        o = accs.get("Expenses:Old stuff")
+        check(o is not None and bool(o.hidden) and not o.placeholder, f"Old stuff hidden flag: {o and o.hidden}")
+        fin = accs.get("Final name")
+        check(fin is not None and fin.type == "INCOME" and fin.code == "9" and fin.description == "renamed" and fin.parent.type == "ROOT",
+              f"Final name: {fin and (fin.type, fin.code, fin.description)}")
+        check("Temp name" not in accs and "Expenses:Food" not in accs, "old account names still present")
+        check(accs[FOOD].description == "Eating out" and accs[FOOD].type == "EXPENSE", "renamed Food account")
+        check(all(a.commodity_scu == 100 for a in b.accounts if a.type != "ROOT"), "an account has a non-100 smallest unit")
 
         # receipts, as piecash reads them
         import os
@@ -166,6 +194,36 @@ else:  # real: storage-type conformance against rows GnuCash wrote
     # every tx balances, GnuCash-style integer arithmetic
     for g in new_tx:
         check(c.execute("select sum(value_num) from splits where tx_guid=?", (g,)).fetchone()[0] == 0, f"unbalanced {g}")
+    # ---- accounts
+    old_acc = {r[0] for r in p.execute("select guid from accounts")}
+    new_acc = list(meta["accounts"].values())
+    now_acc = {g for (g,) in c.execute("select guid from accounts")}
+    check(now_acc - old_acc == set(new_acc) and old_acc <= now_acc, f"account set: new={sorted(now_acc - old_acc)}")
+    check(p.execute("select * from accounts order by guid").fetchall() == [r for r in c.execute("select * from accounts order by guid") if r[0] in old_acc],
+          "pre-existing account rows changed")
+    amarks = ",".join("?" * len(new_acc))
+    gnucash, php = types(p, "accounts"), types(c, "accounts", f"where guid in ({amarks})", new_acc)
+    for col, ts in php.items():
+        check(ts <= gnucash[col], f"accounts.{col}: PHP wrote {sorted(ts)}, GnuCash wrote {sorted(gnucash[col])}")
+    sibling = p.execute("select commodity_guid, commodity_scu, non_std_scu from accounts where account_type='EXPENSE' and placeholder=0 limit 1").fetchone()
+    for g, name, typ, parent, hidden, ph in c.execute(f"select guid,name,account_type,parent_guid,hidden,placeholder from accounts where guid in ({amarks})", new_acc):
+        check((c.execute("select commodity_guid, commodity_scu, non_std_scu from accounts where guid=?", (g,)).fetchone()) == sibling, f"{name}: currency/scu differ from GnuCash accounts")
+        check(c.execute("select code, description from accounts where guid=?", (g,)).fetchone() is not None, f"{name}: missing")
+    grp, child, hid = (meta["accounts"][k] for k in ("group", "child", "hidden"))
+    root = c.execute("select root_account_guid from books").fetchone()[0]
+    check(c.execute("select parent_guid, placeholder, hidden, account_type from accounts where guid=?", (grp,)).fetchone() == (root, 1, 0, "EXPENSE"), "group row")
+    check(c.execute("select parent_guid, name, code, description, placeholder, hidden from accounts where guid=?", (child,)).fetchone() == (grp, "Verify child 2", "42", "edited", 0, 0), "edited child row")
+    check(c.execute("select parent_guid, placeholder, hidden, account_type from accounts where guid=?", (hid,)).fetchone() == (root, 0, 1, "BANK"), "hidden row")
+    # flag slots: identical in layout to the placeholder slots GnuCash wrote, and in step with the columns, book-wide
+    cols = "slot_type,int64_val,string_val,double_val,timespec_val,guid_val,numeric_val_num,numeric_val_denom,gdate_val"
+    real_slot = p.execute(f"select {cols} from slots where name='placeholder' limit 1").fetchone()
+    check(real_slot is not None, "no GnuCash placeholder slot to compare with")
+    check(c.execute(f"select {cols} from slots where name='placeholder' and obj_guid=?", (grp,)).fetchall() == [real_slot], "placeholder slot layout differs from GnuCash's")
+    check(c.execute(f"select {cols} from slots where name='hidden' and obj_guid=?", (hid,)).fetchall() == [real_slot], "hidden slot layout differs from the placeholder layout GnuCash wrote")
+    check(c.execute("select count(*) from slots where obj_guid in (?,?) and name in ('placeholder','hidden')", (child, root)).fetchone()[0] == 0, "stray flag slots")
+    check(c.execute("select count(*) from accounts a where a.placeholder != (select count(*)>0 from slots s where s.obj_guid=a.guid and s.name='placeholder')").fetchone()[0] == 0, "placeholder column and slot disagree")
+    check(c.execute("select count(*) from accounts a where a.hidden != (select count(*)>0 from slots s where s.obj_guid=a.guid and s.name='hidden')").fetchone()[0] == 0, "hidden column and slot disagree")
+    check(c.execute("select count(*) from (select parent_guid, lower(name) from accounts group by 1,2 having count(*)>1)").fetchone()[0] == 0, "duplicate sibling names")
     # the pre-existing data is untouched
     check({g for (g,) in c.execute("select guid from splits") if g in old_split} == old_split, "pre-existing split rows changed/removed")
     check(c.execute("select count(*) from gnclock").fetchone()[0] == p.execute("select count(*) from gnclock").fetchone()[0], "gnclock rows differ from pristine")

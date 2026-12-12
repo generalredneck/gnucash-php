@@ -9,10 +9,8 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The only code that writes to the book. Every public method runs through guarded():
- *
- *   writable flag -> not the real book under test -> nobody else holds the lock
- *   -> backup -> take our lock -> DB transaction (re-check fingerprint, write, verify) -> release lock
+ * Writes transactions. Every public method runs through WriteGate::run() (see there for the safety pipeline);
+ * inside it each method re-checks the fingerprint, writes and verifies.
  *
  * Row layout mirrors what GnuCash itself writes (verified against a GnuCash 5 book):
  *   - post_date "YYYY-MM-DD 10:59:00", enter_date = now (UTC), a "date-posted" gdate slot "YYYYMMDD"
@@ -28,25 +26,14 @@ class TransactionWriter
         private AccountTree $tree,
         private TransactionValidator $validator,
         private SplitTransactionValidator $splitValidator,
-        private LockManager $locks,
-        private BackupService $backups,
+        private WriteGate $gate,
         private ReceiptStore $receipts,
     ) {}
 
     /** Why editing is unavailable right now, or null when it is available. */
     public function unavailableReason(): ?string
     {
-        if (! config('gnucash.writable')) {
-            return 'Editing is turned off (GNUCASH_WRITABLE=false).';
-        }
-        $others = $this->locks->foreignHolders();
-        if ($others !== []) {
-            $who = implode(', ', array_map(fn ($h) => ($h['hostname'] ?? '?').' pid '.($h['pid'] ?? '?'), $others));
-
-            return "The book is locked by {$who}. Close GnuCash, or clear a stale lock with: php artisan gnucash:unlock";
-        }
-
-        return null;
+        return $this->gate->unavailableReason();
     }
 
     /** @param array<string,mixed> $input see TransactionValidator */
@@ -355,31 +342,7 @@ class TransactionWriter
     /** @template T @param Closure(Connection): T $work @return T */
     private function guarded(Closure $work): mixed
     {
-        if (! config('gnucash.writable')) {
-            throw WriteRejected::because('Editing is turned off (GNUCASH_WRITABLE=false).');
-        }
-        $this->refuseRealBookUnderTest();
-        $this->locks->assertFree();
-        $this->backups->ensureRecent();
-
-        return $this->locks->withLock(function () use ($work) {
-            $db = DB::connection('gnucash_rw');
-
-            return $db->transaction(fn () => $work($db));
-        });
-    }
-
-    /** Safety net: a test run must never be able to write to the developer's real book. */
-    private function refuseRealBookUnderTest(): void
-    {
-        if (! app()->environment('testing')) {
-            return;
-        }
-        $real = realpath(base_path('storage/gnucash/book.gnucash'));
-        $current = realpath((string) config('database.connections.gnucash_rw.database'));
-        if ($real !== false && $current === $real) {
-            throw new \LogicException('Refusing to write to the real book while running tests.');
-        }
+        return $this->gate->run($work);
     }
 
     private function assertFingerprint(Connection $db, string $txGuid, string $token): void
@@ -432,21 +395,7 @@ class TransactionWriter
     /** Upsert a slot the way GnuCash lays it out. */
     private function setSlot(Connection $db, string $objGuid, string $name, ?string $string = null, ?string $gdate = null): void
     {
-        $row = [
-            'slot_type' => $gdate !== null ? 10 : 4,
-            'int64_val' => 0,
-            'string_val' => $string,
-            'double_val' => null,
-            'timespec_val' => self::EPOCH,
-            'guid_val' => null,
-            'numeric_val_num' => 0,
-            'numeric_val_denom' => 1,
-            'gdate_val' => $gdate,
-        ];
-        $updated = $db->table('slots')->where('obj_guid', $objGuid)->where('name', $name)->update($row);
-        if ($updated === 0) {
-            $db->table('slots')->insert($row + ['obj_guid' => $objGuid, 'name' => $name]);
-        }
+        Slots::put($db, $objGuid, $name, $string, $gdate);
     }
 
     private static function guid(): string

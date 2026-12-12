@@ -21,6 +21,7 @@
         <a class="brand" href="{{ route('overview') }}">gnucash-php</a>
  <nav class="topnav" aria-label="Sections">
             <a href="{{ route('overview') }}" @class(['on' => request()->routeIs('overview')])>Overview</a>
+            <a href="{{ route('accounts.manage') }}" @class(['on' => request()->routeIs('accounts.manage')])>Accounts</a>
             <a href="{{ route('health') }}" @class(['on' => request()->routeIs('health')])>Health</a>
             <a href="{{ route('reports.income-statement') }}" @class(['on' => request()->routeIs('reports.*')])>Reports</a>
         </nav>

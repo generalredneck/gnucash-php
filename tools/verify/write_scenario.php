@@ -28,6 +28,7 @@ DB::purge('gnucash_rw');
 $nodes = app(App\Gnucash\Services\AccountTree::class)->load();
 $byName = fn (string $n) => collect($nodes)->first(fn ($x) => $x->fullname === $n)?->guid ?? throw new RuntimeException("no account $n");
 $w = app(App\Gnucash\Write\TransactionWriter::class);
+$aw = app(App\Gnucash\Write\AccountWriter::class);
 $pdo = new PDO('sqlite:'.$book);
 $ownSplit = fn (string $tx, string $acct) => $pdo->query("select guid from splits where tx_guid='$tx' and account_guid='$acct'")->fetchColumn();
 // Receipts: tiny genuine files, uploaded from outside the receipts folder, which lives under the verify dir.
@@ -80,8 +81,25 @@ if ($mode === 'fixture') {
     $r2a = $w->attachReceipt($t2, $upload('pdf'));
     $r2b = $w->attachReceipt($t2, $upload('png'));
     $r3 = $w->attachReceipt($t3, $upload('jpg'));
+
+    // Accounts, done last so the transactions above were written under the old names. Hand-computed effect:
+    //  Vehicles (placeholder) > Tires: +33.00 from Checking;  Assets:Savings (BANK): +200.00 from Checking
+    //  Expenses:Food renamed to Dining; "Temp name" (INCOME) renamed to "Final name"; "Old stuff" stays hidden.
+    $acct = fn (array $o) => $aw->create(array_merge(['parent' => '', 'type' => 'EXPENSE', 'name' => '', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => false], $o));
+    $vehicles = $acct(['name' => 'Vehicles', 'placeholder' => true, 'description' => 'Everything on wheels']);
+    $tires = $acct(['parent' => $vehicles, 'name' => 'Tires', 'code' => '5100']);
+    $savings = $acct(['parent' => $byName('Assets'), 'type' => 'BANK', 'name' => 'Savings', 'description' => 'Emergency fund']);
+    $old = $acct(['parent' => $byName('Expenses'), 'name' => 'Old stuff', 'hidden' => true]);
+    $tmp = $acct(['name' => 'Temp name', 'type' => 'INCOME']);
+    $t5 = $w->create($checking, $in(['date' => '2026-02-12', 'payee' => 'Tire shop', 'category' => 'Vehicles:Tires', 'credit' => '33.00']));
+    $t6 = $w->create($checking, $in(['date' => '2026-02-13', 'payee' => 'To savings', 'category' => 'Assets:Savings', 'credit' => '200.00']));
+    $food = $byName('Expenses:Food');
+    $aw->update($food, $aw->fingerprint($food), ['name' => 'Dining', 'code' => '', 'description' => 'Eating out', 'hidden' => false, 'placeholder' => false]);
+    $aw->update($tmp, $aw->fingerprint($tmp), ['name' => 'Final name', 'code' => '9', 'description' => 'renamed', 'hidden' => false, 'placeholder' => false]);
+
     file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
-        'receipts' => ['t1' => $r1, 't2a' => $r2a, 't2b' => $r2b, 't3' => $r3]]));
+        'receipts' => ['t1' => $r1, 't2a' => $r2a, 't2b' => $r2b, 't3' => $r3],
+        'accounts' => ['vehicles' => $vehicles, 'tires' => $tires, 'savings' => $savings, 'old' => $old, 'final' => $tmp, 'food' => $food]]));
 } else {
     // Real-book copy: pick a busy bank account and any ordinary expense account.
     $bank = collect($nodes)->filter(fn ($n) => $n->type->value === 'BANK' && ! $n->placeholder && $n->splitCount > 0)->sortByDesc('splitCount')->first();
@@ -104,6 +122,11 @@ if ($mode === 'fixture') {
         $ln($exp->fullname, '10.00', '', 'extra'),
     ]]);
     $r4 = $w->attachReceipt($t4, $upload('pdf'));
-    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4]));
+    // Accounts: a placeholder group, a child (then edited), and a hidden top-level bank account.
+    $g = $aw->create(['parent' => '', 'type' => 'EXPENSE', 'name' => 'Verify group', 'code' => '', 'description' => 'group', 'placeholder' => true, 'hidden' => false]);
+    $gc = $aw->create(['parent' => $g, 'type' => 'EXPENSE', 'name' => 'Verify child', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => false]);
+    $gh = $aw->create(['parent' => '', 'type' => 'BANK', 'name' => 'Verify hidden', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => true]);
+    $aw->update($gc, $aw->fingerprint($gc), ['name' => 'Verify child 2', 'code' => '42', 'description' => 'edited', 'hidden' => false, 'placeholder' => false]);
+    file_put_contents($out, json_encode(['t1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4, 'accounts' => ['group' => $g, 'child' => $gc, 'hidden' => $gh]]));
 }
 echo "scenario ok ($mode)\n";

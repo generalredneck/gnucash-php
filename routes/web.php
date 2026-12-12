@@ -5,10 +5,12 @@ use App\Http\Controllers\OverviewController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReceiptUploadController;
 use App\Http\Controllers\ReportController;
+use App\Livewire\AccountManager;
 use App\Livewire\Register;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', OverviewController::class)->name('overview');
+Route::get('/accounts/manage', AccountManager::class)->name('accounts.manage');
 Route::get('/accounts/{guid}', Register::class)->where('guid', '[0-9a-f]{32}')->name('accounts.show');
 Route::get('/receipts', [ReceiptController::class, 'show'])->name('receipts.show');
 

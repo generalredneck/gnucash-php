@@ -38,6 +38,50 @@ enum AccountType: string
         };
     }
 
+    /** Plain-English name for menus. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Credit => 'Credit card',
+            self::Mutual => 'Mutual fund',
+            self::Receivable => 'Accounts receivable',
+            self::Payable => 'Accounts payable',
+            default => ucfirst(strtolower($this->value)),
+        };
+    }
+
+    /**
+     * Types that can be created here: everything held in a plain currency. Stock/fund accounts need a priced
+     * commodity and trading accounts are GnuCash-internal, so those are left to GnuCash.
+     *
+     * @return list<self>
+     */
+    public static function creatable(): array
+    {
+        return [self::Asset, self::Bank, self::Cash, self::Receivable,
+            self::Credit, self::Liability, self::Payable,
+            self::Equity, self::Income, self::Expense];
+    }
+
+    /**
+     * The parent types this type may sit under, as in GnuCash's own New Account dialog (any type may sit at the
+     * top level, directly under the root). Asset-like accounts nest with asset-like, debt-like with debt-like.
+     *
+     * @return list<self>
+     */
+    public function parentTypes(): array
+    {
+        return match ($this) {
+            self::Asset, self::Bank, self::Cash, self::Receivable, self::Stock, self::Mutual
+                => [self::Asset, self::Bank, self::Cash, self::Receivable, self::Stock, self::Mutual],
+            self::Credit, self::Liability, self::Payable => [self::Credit, self::Liability, self::Payable],
+            self::Income => [self::Income],
+            self::Expense => [self::Expense],
+            self::Equity => [self::Equity],
+            default => [],
+        };
+    }
+
     /**
      * Column headings used by GnuCash's register, as [debit (left), credit (right)].
      *

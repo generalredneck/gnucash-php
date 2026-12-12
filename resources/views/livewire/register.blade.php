@@ -12,6 +12,10 @@
             <div class="muted small">{{ $account->fullname }} · {{ $account->type->value }}@if($account->placeholder) · placeholder @endif @if($account->hidden) · hidden @endif</div>
         </div>
         <div class="reg-actions">
+            @if ($writable)
+                <a class="btn-link" href="{{ route('accounts.manage', ['edit' => $account->guid]) }}" title="Rename, describe, hide or mark this account as a placeholder">✎ Account</a>
+                <a class="btn-link" href="{{ route('accounts.manage', ['new' => $account->guid]) }}" title="Add an account under {{ $account->fullname }}">＋ Sub-account</a>
+            @endif
             @if ($writable && ! $account->placeholder)
                 <button type="button" class="primary" x-data @click="$wire.startNew(new Date().toLocaleDateString('en-CA'))">＋ New transaction</button>
                 <button type="button" x-data @click="$wire.startNewSplit(new Date().toLocaleDateString('en-CA'))" title="A transaction spread over three or more accounts">＋ New split transaction</button>
