@@ -1,0 +1,25 @@
+services:
+  app:
+    build:
+      context: .
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    # NOT `artisan serve`: it strips environment variables from the web process, so
+    # GNUCASH_DB_PATH & co. would be silently ignored (and the default path used instead).
+    # The router script expects to run from public/ (as artisan serve does); only the server
+    # command changes directory, so `docker compose run app php artisan ...` still works from the root.
+    command: ["sh", "-c", "cd public && exec php -S 0.0.0.0:8000 -t . ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"]
+    ports:
+      # Localhost only: the app can WRITE to the book and has no login. Do not expose it on a network.
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    volumes:
+      - .:/var/www/html
+      # The GnuCash SQLite book. Point GNUCASH_BOOK_HOST at a COPY while developing.
+      - ${GNUCASH_BOOK_HOST:-./storage/gnucash}:/data
+      # Receipt attachments (assoc_uri), read-only.
+      - ${GNUCASH_RECEIPTS_HOST:-./storage/gnucash/receipts}:/receipts:ro
+    environment:
+      GNUCASH_DB_PATH: ${GNUCASH_DB_PATH:-/data/book.gnucash}
+      GNUCASH_RECEIPTS_PATH: /receipts
+      PHP_CLI_SERVER_WORKERS: 4

@@ -1,0 +1,31 @@
+<?php
+
+return [
+    // Path to the GnuCash SQLite book (see config/database.php, connection "gnucash").
+    'db_path' => env('GNUCASH_DB_PATH', storage_path('gnucash/book.gnucash')),
+
+    // Directory holding receipt attachments referenced by the "assoc_uri" slot.
+    'receipts_path' => env('GNUCASH_RECEIPTS_PATH', storage_path('gnucash/receipts')),
+
+    // Master switch for every write. Set GNUCASH_WRITABLE=false to make the app strictly read-only.
+    'writable' => (bool) env('GNUCASH_WRITABLE', true),
+
+    // Snapshots taken (via SQLite VACUUM INTO) before a write session.
+    'backup_dir' => env('GNUCASH_BACKUP_DIR', storage_path('gnucash/backups')),
+    'backup_min_interval_minutes' => (int) env('GNUCASH_BACKUP_INTERVAL', 10),
+    'backup_keep' => (int) env('GNUCASH_BACKUP_KEEP', 40),
+
+    // Tables/columns the app reads. SchemaGuard fails fast if any are missing.
+    // (We check structure rather than exact table versions: GnuCash 4.x/5.x
+    // write newer version numbers than piecash's 3.0 list.)
+    'required_schema' => [
+        'books' => ['guid', 'root_account_guid', 'root_template_guid'],
+        'accounts' => ['guid', 'name', 'account_type', 'commodity_guid', 'parent_guid', 'code', 'description', 'hidden', 'placeholder', 'commodity_scu'],
+        'transactions' => ['guid', 'currency_guid', 'num', 'post_date', 'enter_date', 'description'],
+        'splits' => ['guid', 'tx_guid', 'account_guid', 'memo', 'action', 'reconcile_state', 'reconcile_date', 'value_num', 'value_denom', 'quantity_num', 'quantity_denom'],
+        'commodities' => ['guid', 'namespace', 'mnemonic', 'fraction'],
+        'slots' => ['obj_guid', 'name', 'slot_type', 'string_val'],
+        'gnclock' => ['hostname', 'pid'],
+        'versions' => ['table_name', 'table_version'],
+    ],
+];

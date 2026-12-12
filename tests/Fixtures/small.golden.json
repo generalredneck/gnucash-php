@@ -1,0 +1,408 @@
+{
+  "accounts": [
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "1233.07",
+      "balance_raw": "0",
+      "balance_raw_recursive": "1233.07",
+      "fullname": "Assets",
+      "guid": "c03844809c7144549a24651329b6801d",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "ASSET"
+    },
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "1233.07",
+      "balance_raw": "0",
+      "balance_raw_recursive": "1233.07",
+      "fullname": "Assets:Current Assets",
+      "guid": "acfdb694f6f543c391a69a085518a629",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "ASSET"
+    },
+    {
+      "balance_natural": "25.5",
+      "balance_natural_recursive": "25.5",
+      "balance_raw": "25.5",
+      "balance_raw_recursive": "25.5",
+      "fullname": "Assets:Current Assets:Cash",
+      "guid": "6a537aa21730472c9ab414751d0ff928",
+      "placeholder": false,
+      "split_count": 3,
+      "type": "CASH"
+    },
+    {
+      "balance_natural": "1207.57",
+      "balance_natural_recursive": "1207.57",
+      "balance_raw": "1207.57",
+      "balance_raw_recursive": "1207.57",
+      "fullname": "Assets:Current Assets:Checking",
+      "guid": "818cd403e18346a4a1740e7f8bd03338",
+      "placeholder": false,
+      "split_count": 6,
+      "type": "BANK"
+    },
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "1000",
+      "balance_raw": "0",
+      "balance_raw_recursive": "-1000",
+      "fullname": "Equity",
+      "guid": "a00b113a08bf4b07af17d951ca59dd3c",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "EQUITY"
+    },
+    {
+      "balance_natural": "1000",
+      "balance_natural_recursive": "1000",
+      "balance_raw": "-1000",
+      "balance_raw_recursive": "-1000",
+      "fullname": "Equity:Opening Balances",
+      "guid": "415a482f37c647839a34c0754f6d7c95",
+      "placeholder": false,
+      "split_count": 1,
+      "type": "EQUITY"
+    },
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "131.42",
+      "balance_raw": "0",
+      "balance_raw_recursive": "131.42",
+      "fullname": "Expenses",
+      "guid": "779d4086f4014d81aeefe1e32ab84b98",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "EXPENSE"
+    },
+    {
+      "balance_natural": "116.17",
+      "balance_natural_recursive": "116.17",
+      "balance_raw": "116.17",
+      "balance_raw_recursive": "116.17",
+      "fullname": "Expenses:Food",
+      "guid": "753f2459a44146e5a447df20c44cf21f",
+      "placeholder": false,
+      "split_count": 5,
+      "type": "EXPENSE"
+    },
+    {
+      "balance_natural": "15.25",
+      "balance_natural_recursive": "15.25",
+      "balance_raw": "15.25",
+      "balance_raw_recursive": "15.25",
+      "fullname": "Expenses:Supplies",
+      "guid": "fa2d7d52441f44a8bed402b0a3bdd0da",
+      "placeholder": false,
+      "split_count": 1,
+      "type": "EXPENSE"
+    },
+    {
+      "balance_natural": "-19.99",
+      "balance_natural_recursive": "-19.99",
+      "balance_raw": "-19.99",
+      "balance_raw_recursive": "-19.99",
+      "fullname": "Imbalance-USD",
+      "guid": "235b950008e545648ca9f14af0c1ae86",
+      "placeholder": false,
+      "split_count": 1,
+      "type": "BANK"
+    },
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "325.5",
+      "balance_raw": "0",
+      "balance_raw_recursive": "-325.5",
+      "fullname": "Income",
+      "guid": "6ff3b6c3829e4b41807b7f5cfd4046ea",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "INCOME"
+    },
+    {
+      "balance_natural": "325.5",
+      "balance_natural_recursive": "325.5",
+      "balance_raw": "-325.5",
+      "balance_raw_recursive": "-325.5",
+      "fullname": "Income:Sales",
+      "guid": "08044cf04a984875a10d4b04b11aa1a9",
+      "placeholder": false,
+      "split_count": 2,
+      "type": "INCOME"
+    },
+    {
+      "balance_natural": "0",
+      "balance_natural_recursive": "19.00",
+      "balance_raw": "0",
+      "balance_raw_recursive": "-19.00",
+      "fullname": "Liabilities",
+      "guid": "27db4058a8c64756844f67afac9d9876",
+      "placeholder": true,
+      "split_count": 0,
+      "type": "LIABILITY"
+    },
+    {
+      "balance_natural": "19.00",
+      "balance_natural_recursive": "19.00",
+      "balance_raw": "-19.00",
+      "balance_raw_recursive": "-19.00",
+      "fullname": "Liabilities:Credit Card",
+      "guid": "fb763dbee4c64705b42902abe30a0893",
+      "placeholder": false,
+      "split_count": 4,
+      "type": "CREDIT"
+    }
+  ],
+  "registers": {
+    "Assets:Current Assets:Cash": [
+      {
+        "date": "2026-01-03",
+        "description": "Cash sale",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "75.5",
+        "split_count": 2,
+        "value": "75.5"
+      },
+      {
+        "date": "2026-01-03",
+        "description": "Cash sale",
+        "memo": "",
+        "num": "101",
+        "reconcile": "n",
+        "running": "325.5",
+        "split_count": 2,
+        "value": "250"
+      },
+      {
+        "date": "2026-01-05",
+        "description": "Deposit cash",
+        "memo": "",
+        "num": "",
+        "reconcile": "c",
+        "running": "25.5",
+        "split_count": 2,
+        "value": "-300"
+      }
+    ],
+    "Assets:Current Assets:Checking": [
+      {
+        "date": "2026-01-01",
+        "description": "Opening balance",
+        "memo": "",
+        "num": "",
+        "reconcile": "c",
+        "running": "1000",
+        "split_count": 2,
+        "value": "1000"
+      },
+      {
+        "date": "2026-01-05",
+        "description": "Deposit cash",
+        "memo": "",
+        "num": "",
+        "reconcile": "c",
+        "running": "1300",
+        "split_count": 2,
+        "value": "300"
+      },
+      {
+        "date": "2026-01-09",
+        "description": "Costco",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "1224.75",
+        "split_count": 3,
+        "value": "-75.25"
+      },
+      {
+        "date": "2026-01-09",
+        "description": "Pay card",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "1182.58",
+        "split_count": 2,
+        "value": "-42.17"
+      },
+      {
+        "date": "2026-01-12",
+        "description": "Mystery deposit",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "1202.57",
+        "split_count": 2,
+        "value": "19.99"
+      },
+      {
+        "date": "2026-01-12",
+        "description": "Refund",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "1207.57",
+        "split_count": 2,
+        "value": "5"
+      }
+    ],
+    "Equity:Opening Balances": [
+      {
+        "date": "2026-01-01",
+        "description": "Opening balance",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "-1000",
+        "split_count": 2,
+        "value": "-1000"
+      }
+    ],
+    "Expenses:Food": [
+      {
+        "date": "2026-01-05",
+        "description": "Groceries",
+        "memo": "weekly",
+        "num": "",
+        "reconcile": "n",
+        "running": "42.17",
+        "split_count": 2,
+        "value": "42.17"
+      },
+      {
+        "date": "2026-01-09",
+        "description": "Costco",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "102.17",
+        "split_count": 3,
+        "value": "60"
+      },
+      {
+        "date": "2026-01-12",
+        "description": "Refund",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "97.17",
+        "split_count": 2,
+        "value": "-5"
+      },
+      {
+        "date": "2026-01-15",
+        "description": "Early numbered",
+        "memo": "",
+        "num": "9",
+        "reconcile": "n",
+        "running": "106.17",
+        "split_count": 2,
+        "value": "9"
+      },
+      {
+        "date": "2026-01-15",
+        "description": "Late numbered",
+        "memo": "",
+        "num": "10",
+        "reconcile": "n",
+        "running": "116.17",
+        "split_count": 2,
+        "value": "10"
+      }
+    ],
+    "Expenses:Supplies": [
+      {
+        "date": "2026-01-09",
+        "description": "Costco",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "15.25",
+        "split_count": 3,
+        "value": "15.25"
+      }
+    ],
+    "Imbalance-USD": [
+      {
+        "date": "2026-01-12",
+        "description": "Mystery deposit",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "-19.99",
+        "split_count": 2,
+        "value": "-19.99"
+      }
+    ],
+    "Income:Sales": [
+      {
+        "date": "2026-01-03",
+        "description": "Cash sale",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "-75.5",
+        "split_count": 2,
+        "value": "-75.5"
+      },
+      {
+        "date": "2026-01-03",
+        "description": "Cash sale",
+        "memo": "",
+        "num": "101",
+        "reconcile": "n",
+        "running": "-325.5",
+        "split_count": 2,
+        "value": "-250"
+      }
+    ],
+    "Liabilities:Credit Card": [
+      {
+        "date": "2026-01-05",
+        "description": "Groceries",
+        "memo": "",
+        "num": "",
+        "reconcile": "n",
+        "running": "-42.17",
+        "split_count": 2,
+        "value": "-42.17"
+      },
+      {
+        "date": "2026-01-09",
+        "description": "Pay card",
+        "memo": "",
+        "num": "",
+        "reconcile": "c",
+        "running": "0.00",
+        "split_count": 2,
+        "value": "42.17"
+      },
+      {
+        "date": "2026-01-15",
+        "description": "Early numbered",
+        "memo": "",
+        "num": "9",
+        "reconcile": "n",
+        "running": "-9.00",
+        "split_count": 2,
+        "value": "-9"
+      },
+      {
+        "date": "2026-01-15",
+        "description": "Late numbered",
+        "memo": "",
+        "num": "10",
+        "reconcile": "n",
+        "running": "-19.00",
+        "split_count": 2,
+        "value": "-10"
+      }
+    ]
+  },
+  "split_count": 23,
+  "transaction_count": 11
+}
