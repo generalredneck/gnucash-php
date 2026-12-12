@@ -13,6 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title ?? 'Ledger' }} · gnucash-php</title>
     <link rel="stylesheet" href="{{ asset('css/ledger.css') }}">
+    @stack('head')
     @livewireStyles
 </head>
 <body>

@@ -82,6 +82,25 @@ $importCsv = function (string $csv, string $accountGuid, array $categories) use 
     return ['adds' => $adds, 'cleared' => $cleared, 'ids' => $ids, 'result' => $result];
 };
 
+/**
+ * Reconciles an account through the real ReconcileService + ReconcileWriter: ticks every row (or only the cleared ones) dated on
+ * or before $date and finishes with the ending balance that makes the difference zero, typed the way a statement shows it.
+ *
+ * @return array{account: string, date: string, guids: list<string>}
+ */
+$reconcile = function (string $accountGuid, string $date, bool $onlyCleared) use ($w) {
+    $svc = app(App\Gnucash\Reconcile\ReconcileService::class);
+    $data = $svc->load($accountGuid);
+    $ticked = array_values(array_filter($data['rows'], fn ($r) => $r['d'] <= $date && (! $onlyCleared || $r['s'] === 'c')));
+    $raw = $data['start'] + array_sum(array_column($ticked, 'a'));
+    $natural = $data['account']->type->isCreditNatured() ? -$raw : $raw;
+    $ending = (new App\Gnucash\Support\Amount($natural, 10 ** $data['scale']))->toDecimal($data['scale']);
+    $guids = array_column($ticked, 'g');
+    app(App\Gnucash\Write\ReconcileWriter::class)->apply($accountGuid, $data['token'], $date, $ending, $guids, true);
+
+    return ['account' => $accountGuid, 'date' => $date, 'guids' => $guids, 'ending' => $ending];
+};
+
 if ($mode === 'fixture') {
     $checking = $byName('Assets:Current Assets:Checking');
     $cash = $byName('Assets:Current Assets:Cash');
@@ -119,6 +138,9 @@ if ($mode === 'fixture') {
     $imp = $importCsv("Date,Description,Amount\n2026-02-20,Imported coffee,-4.50\n2026-02-21,Imported refund,12.25\n2026-01-09,Pay card,-42.17\n",
         $checking, ['Imported coffee' => 'Expenses:Food', 'Imported refund' => 'Income:Sales']);
 
+    // Reconciliation: the credit card (owes 19.00: charges 42.17 + 9.00 + 10.00, payment 42.17) is reconciled in full.
+    $rec = $reconcile($byName('Liabilities:Credit Card'), '2026-01-31', false);
+
     // Accounts, done last so the transactions above were written under the old names. Hand-computed effect:
     //  Vehicles (placeholder) > Tires: +33.00 from Checking;  Assets:Savings (BANK): +200.00 from Checking
     //  Expenses:Food renamed to Dining; "Temp name" (INCOME) renamed to "Final name"; "Old stuff" stays hidden.
@@ -134,7 +156,7 @@ if ($mode === 'fixture') {
     $aw->update($food, $aw->fingerprint($food), ['name' => 'Dining', 'code' => '', 'description' => 'Eating out', 'hidden' => false, 'placeholder' => false]);
     $aw->update($tmp, $aw->fingerprint($tmp), ['name' => 'Final name', 'code' => '9', 'description' => 'renamed', 'hidden' => false, 'placeholder' => false]);
 
-    file_put_contents($out, json_encode(['import' => $imp, 't1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
+    file_put_contents($out, json_encode(['reconcile' => $rec, 'import' => $imp, 't1' => $t1, 't2' => $t2, 'deleted' => $mystery, 't3' => $t3, 'costco' => $costco,
         'receipts' => ['t1' => $r1, 't2a' => $r2a, 't2b' => $r2b, 't3' => $r3],
         'accounts' => ['vehicles' => $vehicles, 'tires' => $tires, 'savings' => $savings, 'old' => $old, 'final' => $tmp, 'food' => $food]]));
 } else {
@@ -171,11 +193,13 @@ if ($mode === 'fixture') {
     if ($cand && $imp['cleared'] !== [$cand['g']]) {
         throw new RuntimeException('the copied line was not matched to its own transaction: '.json_encode($imp['cleared']));
     }
+    // Reconciliation: every cleared split of the bank account up to the end of November 2026.
+    $rec = $reconcile($bank->guid, '2026-11-30', true);
     // Accounts: a placeholder group, a child (then edited), and a hidden top-level bank account.
     $g = $aw->create(['parent' => '', 'type' => 'EXPENSE', 'name' => 'Verify group', 'code' => '', 'description' => 'group', 'placeholder' => true, 'hidden' => false]);
     $gc = $aw->create(['parent' => $g, 'type' => 'EXPENSE', 'name' => 'Verify child', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => false]);
     $gh = $aw->create(['parent' => '', 'type' => 'BANK', 'name' => 'Verify hidden', 'code' => '', 'description' => '', 'placeholder' => false, 'hidden' => true]);
     $aw->update($gc, $aw->fingerprint($gc), ['name' => 'Verify child 2', 'code' => '42', 'description' => 'edited', 'hidden' => false, 'placeholder' => false]);
-    file_put_contents($out, json_encode(['import' => $imp, 'bank' => $bank->guid, 't1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4, 'accounts' => ['group' => $g, 'child' => $gc, 'hidden' => $gh]]));
+    file_put_contents($out, json_encode(['reconcile' => $rec, 'import' => $imp, 'bank' => $bank->guid, 't1' => $t1, 't2' => $t2, 'deleted' => $t3, 't4' => $t4, 'receipt' => $r4, 'accounts' => ['group' => $g, 'child' => $gc, 'hidden' => $gh]]));
 }
 echo "scenario ok ($mode)\n";

@@ -3,7 +3,7 @@
 A web ledger for GnuCash books stored in **SQLite** (File → Save As → sqlite3 in GnuCash).
 Laravel 12, PHP 8.4, run entirely in Docker. XML books are not supported: convert a *copy*.
 
-## Status: Phases 0-3 complete, plus the split editor, receipt attach, the account editor and CSV import
+## Status: Phases 0-3 complete, plus the split editor, receipt attach, the account editor, CSV import and reconciliation
 
 Phase 3 adds the report and health pages below (read-only). Phase 2 (editing) adds:
 
@@ -92,6 +92,27 @@ would not see (or could overwrite) changes made by this app.
 
 **Limits.** Two-split transactions only (this account against one other); no multi-split or stock/multi-currency import; encodings UTF-8, UTF-16 and Windows-1252; 5 MB and 2,000 lines per file (`GNUCASH_IMPORT_MAX_KB`, `GNUCASH_IMPORT_MAX_ROWS`). The `online_id` slot is a string slot on the split, the same layout as GnuCash's other string slots, but GnuCash's own CSV importer does not write one, so there is no GnuCash-written example to compare it with. Uploaded files are kept for a day under `storage/app/private/import/files/` and then deleted.
 
+### Reconciliation
+
+Open **✓ Reconcile** on any account register (a non-placeholder account held in a currency) to match it against a statement, the way
+GnuCash's Reconcile window does:
+
+1. Enter the **statement date** and the **ending balance**. Transactions dated after the statement date are hidden.
+2. Tick what appears on the statement. Cleared (`c`) items start ticked. Debits and credits sit in two panes with the labels for the
+   account type (Deposits/Withdrawals, Payments/Charges, ...). The starting balance is the sum of what is already reconciled (`y`).
+3. The **Difference** updates as you tick. A credit card or other credit-natured account is typed as the statement shows it, so the
+   amount owed is positive.
+4. **Finish reconciliation** is enabled only at a zero difference with something ticked. It marks the ticked splits `y`, dated the
+   statement date, and leaves everything else exactly as it was (it never un-clears anything).
+   **Save progress** moves ticked items `n`→`c` and un-ticked cleared items dated on or before the statement date back to `n`, so you
+   can stop and carry on later. It does not need an ending balance.
+
+The browser does the arithmetic for the live difference (`public/js/reconcile.js`, integer minor units, tested with `node --test tests/js`),
+but the server re-checks everything and is the only writer: the ticked splits must be unreconciled splits of this account dated on or
+before the statement date, the difference must really be zero, and a token over the page's data refuses a page that went stale.
+Nothing is written to account `reconcile-info` slots, and a reconciled split can only be changed back in GnuCash. Stocks, funds and
+multi-currency accounts are refused.
+
 ### Phase 3: reports and health (read-only)
 
 | Page | What it does |
@@ -126,6 +147,7 @@ docker compose run --rm app php artisan gnucash:info
 
 # 3. Tests
 docker compose run --rm app php artisan test
+node --test tests/js          # the browser-side reconcile arithmetic (needs Node 20+ on the host)
 
 # 4. Serve
 docker compose up        # http://localhost:8000

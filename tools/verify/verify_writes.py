@@ -26,6 +26,29 @@ def check(cond, msg):
 
 c = sqlite3.connect(f"file:{book}?mode=ro", uri=True)
 
+
+def reconcile_checks():
+    # reconciliation: exactly the ticked splits became y, dated the statement date, and nothing else changed state
+    rc = meta["reconcile"]
+    pc0 = sqlite3.connect(f"file:{pristine}?mode=ro", uri=True)
+    cleared_by_import = set(meta["import"]["cleared"])
+    was = dict(pc0.execute("select guid, reconcile_state from splits"))
+    now = {g: (st, rd) for g, st, rd in c.execute("select guid, reconcile_state, reconcile_date from splits")}
+    for g in rc["guids"]:
+        check(now[g] == ("y", rc["date"] + " 10:59:00"), f"reconciled split {g}: {now[g]}")
+    # splits that existed before and still do (an earlier step may have deleted some), whose state differs
+    changed = {g for g, st in was.items() if g in now and now[g][0] != st}
+    check(rc["guids"] and set(rc["guids"]) <= changed | {g for g in rc["guids"] if was.get(g) == "y"}, "reconciled splits did not change state")
+    others = {g for g in changed if g not in set(rc["guids"]) and g not in cleared_by_import}      # the import marked one split cleared
+    check(not others, f"{len(others)} splits changed state that were not reconciled")
+    check(c.execute("select count(*) from splits where reconcile_state='y' and reconcile_date != ?", (rc["date"] + " 10:59:00",)).fetchone()[0] == 0, "a reconciled split has another date")
+    # a statement balances: the reconciled total equals the ending balance that was entered, in the account's sign
+    tot = c.execute("select sum(quantity_num) from splits where account_guid=? and reconcile_state='y'", (rc["account"],)).fetchone()[0]
+    is_credit = c.execute("select account_type from accounts where guid=?", (rc["account"],)).fetchone()[0] in ("LIABILITY", "PAYABLE", "CREDIT", "INCOME", "EQUITY")
+    check(Decimal(tot) / 100 * (-1 if is_credit else 1) == Decimal(rc["ending"]), f"reconciled total {tot} vs ending {rc['ending']}")
+
+
+
 if mode == "fixture":
     import piecash
 
@@ -94,6 +117,15 @@ if mode == "fixture":
             check(all(s.quantity == s.value for s in costco.splits), "Costco value != quantity")
         check("Costco" not in by, "old Costco description still present")
 
+        # reconciliation, as piecash reads it: the credit card is reconciled in full, nothing about its balance changes
+        rc_guids = set(meta["reconcile"]["guids"])
+        card = [s for t in b.transactions for s in t.splits if s.account.fullname == "Liabilities:Credit Card"]
+        check(len(card) == len(rc_guids) == 4, f"credit card splits: {len(card)} vs {len(rc_guids)}")
+        check(all(s.reconcile_state == "y" for s in card), f"credit card states: {[s.reconcile_state for s in card]}")
+        check(all(s.reconcile_date is not None and s.reconcile_date.date().isoformat() == "2026-01-31" for s in card), f"credit card reconcile dates: {[s.reconcile_date for s in card]}")
+        check(meta["reconcile"]["ending"] == "19.00", f"ending balance used: {meta['reconcile']['ending']}")
+        check(all(s.reconcile_state != "y" for t in b.transactions for s in t.splits if s.account.fullname != "Liabilities:Credit Card"), "something else was reconciled")
+
         # CSV import, as piecash reads it
         chk = "Assets:Current Assets:Checking"
         coffee, refund = by.get("Imported coffee"), by.get("Imported refund")
@@ -156,6 +188,7 @@ if mode == "fixture":
     check(got == set(meta["import"]["ids"]), f"online_id slots: {sorted(got)}")
     check(c.execute("select count(*) from slots o left join splits s on s.guid=o.obj_guid where o.name='online_id' and s.guid is null").fetchone()[0] == 0, "online_id slot not on a split")
     check(c.execute("select count(*) from (select obj_guid from slots where name='online_id' group by obj_guid having count(*)>1)").fetchone()[0] == 0, "two online_id slots on one split")
+    reconcile_checks()
     # one assoc_uri slot per transaction, none dangling
     check(c.execute("select count(*) from (select obj_guid from slots where name='assoc_uri' group by obj_guid having count(*)>1)").fetchone()[0] == 0, "more than one assoc_uri on a transaction")
     # the edited Costco transaction kept the identity of the splits that survived the edit
@@ -202,6 +235,14 @@ else:  # real: storage-type conformance against rows GnuCash wrote
         for col, ts in php.items():
             check(ts <= gnucash[col], f"{table}.{col}: PHP wrote {sorted(ts)}, GnuCash wrote {sorted(gnucash[col])}")
 
+    rc = meta["reconcile"]
+    reconcile_checks()
+    cref = types(p, "splits", "where reconcile_state='c'")
+    yrows = types(c, "splits", "where reconcile_state='y'")
+    check(yrows, "no reconciled rows in the real-book copy")
+    for col, ts in yrows.items():
+        check(ts <= cref[col], f"reconciled split .{col}: PHP wrote {sorted(ts)}, GnuCash's cleared rows have {sorted(cref[col])}")
+    check(re.fullmatch(r"\d{4}-\d\d-\d\d 10:59:00", rc["date"] + " 10:59:00") is not None, "reconcile_date format")
     # online_id is a string slot on a split, like GnuCash's own string slots (it has written none in this book, so compare with assoc_uri)
     ref = types(p, "slots", "where name='assoc_uri'")
     mine = types(c, "slots", "where name='online_id'")
@@ -210,7 +251,7 @@ else:  # real: storage-type conformance against rows GnuCash wrote
     for g, st, rd in c.execute("select s.guid, s.reconcile_state, s.reconcile_date from splits s join slots o on o.obj_guid=s.guid and o.name='online_id'"):
         check(st in ("c", "y", "n"), f"state {st}")
     for sg in meta["import"]["cleared"]:
-        check(c.execute("select reconcile_state from splits where guid=?", (sg,)).fetchone()[0] == "c", f"matched split {sg} not cleared")
+        check(c.execute("select reconcile_state from splits where guid=?", (sg,)).fetchone()[0] in ("c", "y"), f"matched split {sg} not cleared")   # the bank reconciliation that follows may have reconciled it
         check(p.execute("select reconcile_state from splits where guid=?", (sg,)).fetchone()[0] == "n", f"matched split {sg} was not 'n' before")
     for name in ("date-posted", "assoc_uri"):
         gnucash = types(p, "slots", "where name=?", (name,))
