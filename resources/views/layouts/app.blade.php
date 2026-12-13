@@ -13,6 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title ?? 'Ledger' }} · gnucash-php</title>
     <link rel="stylesheet" href="{{ asset('css/ledger.css') }}">
+    <script src="{{ asset('js/open-state.js') }}?v={{ filemtime(public_path('js/open-state.js')) }}"></script>
     @stack('head')
     @livewireStyles
 </head>
@@ -32,13 +33,19 @@
         @endif
         <input class="acct-search" type="search" placeholder="Find account…" x-model="q" aria-label="Find account">
         <label class="small muted"><input type="checkbox" x-model="showHidden"> Show hidden accounts</label>
+        {{-- Shown by sidebar.js: without it these buttons would do nothing. --}}
+        <div class="tree-tools small" x-show="q.trim() === ''" hidden>
+            <button type="button" class="linkish" data-tree-all="expand">Expand all</button> ·
+            <button type="button" class="linkish" data-tree-all="collapse">Collapse all</button>
+        </div>
 
         <nav x-show="q.trim() === ''" aria-label="Accounts">
-            <ul class="tree">
+            <ul class="tree" data-tree>
                 @foreach ($top as $node)
                     @include('partials.account-node', ['node' => $node, 'open' => $open, 'currentGuid' => $currentGuid])
                 @endforeach
             </ul>
+            <script src="{{ asset('js/sidebar.js') }}?v={{ filemtime(public_path('js/sidebar.js')) }}"></script>
         </nav>
 
         <ul class="flat" x-show="q.trim() !== ''" x-cloak>

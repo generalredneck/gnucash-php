@@ -148,7 +148,7 @@ it instead, for a secrets manager). Changing the password logs out every session
 | `/reports/trial-balance` | every account with a balance as a debit or credit; debit and credit totals must match |
 | `/health` | ten data-quality checks, each linking to the transaction in the register (see below). A summary card is on the overview |
 
-On the income statement and balance sheet, parent accounts are an accordion: each parent row shows its subtotal and a chevron that opens its sub-accounts (top heading open, everything beneath it collapsed; *Expand all* / *Collapse all* above the table). If a parent also has transactions of its own, an italic "X itself" row appears when it is open so the rows beneath always add up to the subtotal. Without JavaScript, and when printing, everything is shown.
+On the income statement and balance sheet, parent accounts are an accordion: each parent row shows its subtotal and a chevron that opens its sub-accounts (top heading open, everything beneath it collapsed the first time; *Expand all* / *Collapse all* above the table). Which parents you opened or closed is remembered in this browser, so re-running a report with other dates, or coming back tomorrow, keeps your view. If a parent also has transactions of its own, an italic "X itself" row appears when it is open so the rows beneath always add up to the subtotal. Without JavaScript, and when printing, everything is shown.
 
 All three reports have date presets (each year in the book, all time), a *Show zero accounts* toggle, a print layout, and
 `Download CSV` (text cells that a spreadsheet could run as a formula are prefixed with `'`; amounts are exact decimals).
@@ -234,3 +234,11 @@ Fixtures contain no real data. `*.gnucash` is git-ignored everywhere except `tes
   code is honoured, and no text is ever read from the URL. The server also runs with `display_errors=0`: PHP's own startup
   warning would otherwise be printed first and stop the redirect's headers (and cookies) from being sent.
 - The sidebar is rendered server-side on each page load (no JS framework, no build step).
+- **Remembered accordions** (sidebar tree and statements): `public/js/open-state.js` keeps an `id -> 0|1` map per feature in
+  `localStorage` (`gnucash-php.sidebar.v1`, `gnucash-php.statements.v1`). It stores only account ids and 0/1, validates everything
+  it reads back (junk, odd keys and oversized maps are dropped), and quietly forgets where storage is blocked. It is per browser,
+  not per login or per book, and holds nothing sensitive. The sidebar's open/closed state is a `data-open` attribute that CSS
+  acts on, set by `sidebar.js` right after the tree is parsed, so the remembered view shows from the first paint with no flicker.
+  The path to the account you are viewing is always open (that reveal is not stored as a choice). *Collapse all* in the sidebar
+  collapses literally everything; the next account you open reveals its own path again. Clear the memory with
+  `localStorage.clear()` in the browser console. Tests: `node --test tests/js` and `tests/Feature/SidebarTreeTest.php`.
