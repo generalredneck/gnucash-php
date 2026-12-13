@@ -234,6 +234,12 @@ Fixtures contain no real data. `*.gnucash` is git-ignored everywhere except `tes
   code is honoured, and no text is ever read from the URL. The server also runs with `display_errors=0`: PHP's own startup
   warning would otherwise be printed first and stop the redirect's headers (and cookies) from being sent.
 - The sidebar is rendered server-side on each page load (no JS framework, no build step).
+- **Register stripes:** every second transaction is marked `alt` on its `<tbody>` by the server (each transaction, with its split
+  lines, is one `<tbody>`, so row-based CSS would stripe the wrong thing), so the pattern follows the visible order after filtering,
+  sorting, paging or deleting, and does not shift when the add-row editor opens. The colors are theme variables in
+  `public/css/ledger.css` (`--stripe`, `--hover`); split detail lines are a shade darker than their own row. The muted text color
+  was darkened a little (`--muted`) so memos and the Num column keep at least 4.5:1 contrast on the stripe, the hover color and the
+  detail tint. Tests: `tests/Feature/RegisterStripingTest.php`.
 - **Remembered accordions** (sidebar tree and statements): `public/js/open-state.js` keeps an `id -> 0|1` map per feature in
   `localStorage` (`gnucash-php.sidebar.v1`, `gnucash-php.statements.v1`). It stores only account ids and 0/1, validates everything
   it reads back (junk, odd keys and oversized maps are dropped), and quietly forgets where storage is blocked. It is per browser,

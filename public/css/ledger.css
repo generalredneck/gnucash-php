@@ -1,5 +1,6 @@
 :root {
-  --bg: #f6f7f9; --panel: #fff; --ink: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+  --bg: #f6f7f9; --panel: #fff; --ink: #1d2330; --muted: #626a7c; --line: #e3e6ec;
+  --stripe: #f4f7fc; --hover: #e9f0fd;
   --accent: #2563eb; --neg: #b42318; --warn-bg: #fff4d6; --warn-ink: #7a5200; --sel: #e8f0fe;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
 }
@@ -72,7 +73,15 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--panel); b
 .reg td:nth-child(3) { min-width: 220px; }
 .reg td:nth-child(4) { min-width: 150px; }
 .memo { color: var(--muted); font-size: 12px; }
-.reg tr.sub td { background: #f8f9fb; font-size: 13px; color: #3a4252; }
+/* Alternating rows. Every transaction is its own <tbody> (its split lines live inside it), and the server marks every second one
+   with .alt, so the pattern follows the visible order and does not shift when the add-row editor opens above the list. */
+.reg tbody { --row-bg: var(--panel); }
+.reg tbody.alt { --row-bg: var(--stripe); }
+.reg tbody.alt > tr > td { background: var(--stripe); }
+.reg tbody > tr.editrow > td, .reg tbody:hover > tr.editrow:first-child > td { background: #fbfcff; }
+.reg tbody:hover > tr:first-child:not(.editrow) > td { background: var(--hover); }
+/* A split transaction's detail lines are a shade darker than the row they belong to, whichever stripe it is on. */
+.reg tbody > tr.sub > td { background: #f8f9fb; background: color-mix(in srgb, var(--row-bg) 97%, #1d2330 3%); font-size: 13px; color: #3a4252; }
 .sub-memo { text-align: right; color: var(--muted); font-size: 12px; }
 .empty { text-align: center; color: var(--muted); padding: 28px; }
 .missing { color: var(--warn-ink); cursor: help; }

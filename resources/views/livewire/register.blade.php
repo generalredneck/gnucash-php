@@ -73,7 +73,7 @@
             <tbody wire:key="new-row">@include($splitMode ? 'livewire.partials.split-editor' : 'livewire.partials.edit-row')</tbody>
         @endif
         @forelse ($rows as $row)
-            <tbody x-data="{ open: false }" wire:key="{{ $row->splitGuid }}">
+            <tbody x-data="{ open: false }" wire:key="{{ $row->splitGuid }}" @class(['alt' => $loop->even])>
             @if ($editing === $row->splitGuid)
                 @include($splitMode ? 'livewire.partials.split-editor' : 'livewire.partials.edit-row')
             @else
